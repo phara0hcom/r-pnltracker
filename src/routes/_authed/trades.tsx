@@ -38,7 +38,11 @@ import { listCashLedger, listTradeRows, type TradeRow } from '~/server/trades'
  * sort above "10".
  */
 const COLUMNS: Record<TradeSortKey, SortColumn<TradeRow>> = {
-  tradeDate: { value: (row) => row.tradeDate },
+  // A time, where the owner entered one, orders a day's trades. The date leads
+  // so a US fill typed after midnight JST stays on its own 約定日; ISO instants
+  // compare correctly as text. A day's untimed trades keep the server's order,
+  // which the stable sort preserves — ahead of the timed ones, being shorter.
+  tradeDate: { value: (row) => (row.executedAt ? `${row.tradeDate} ${row.executedAt}` : row.tradeDate) },
   settleDate: { value: (row) => row.settleDate },
   symbol: { value: (row) => row.symbol },
   quantity: { numeric: true, value: (row) => row.quantity },

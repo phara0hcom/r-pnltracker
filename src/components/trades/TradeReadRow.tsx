@@ -12,6 +12,7 @@ import { money, qty, yen } from '~/components/format'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
 import { useLongPress } from '~/components/ui/useLongPress'
 import { cx } from '~/lib/cx'
+import { formatEt, formatJst, formatJstTime, toTimeInput } from '~/lib/import/executionTime'
 import type { TradeRow } from '~/server/trades'
 
 /**
@@ -30,6 +31,23 @@ function realizedTitle(row: TradeRow): string | undefined {
   ]
     .filter((line) => line != null)
     .join('\n')
+}
+
+/**
+ * The owner-entered fill time, in JST as it was typed.
+ *
+ * A US fill after midnight JST falls on the day after its 約定日 (or before, once
+ * restated), so the date is spelled out whenever it is not the row's own. The
+ * hover adds the exchange's clock for a US trade.
+ */
+function ExecutionTime({ row, at }: { row: TradeRow; at: Date }) {
+  const sameDay = toTimeInput(row.tradeDate, at).dayOffset === 0
+  const title = row.currency === 'USD' ? `${formatJst(at)} · ${formatEt(at)}` : formatJst(at)
+  return (
+    <span className={styles.aside} title={title}>
+      {sameDay ? formatJstTime(at) : formatJst(at).replace(' JST', '')}
+    </span>
+  )
 }
 
 export const TradeReadRow = memo(function TradeReadRow({
@@ -79,7 +97,12 @@ export const TradeReadRow = memo(function TradeReadRow({
 
   return (
     <tr>
-      {visible.has('tradeDate') && <td className={styles.date}>{row.tradeDate}</td>}
+      {visible.has('tradeDate') && (
+        <td className={styles.date}>
+          {row.tradeDate}
+          {row.executedAt ? <ExecutionTime row={row} at={new Date(row.executedAt)} /> : null}
+        </td>
+      )}
       {visible.has('settleDate') && <td className={styles.date}>{row.settleDate}</td>}
       {visible.has('symbol') && (
         <td>
