@@ -54,7 +54,7 @@ function renderRow(row: TradeRow) {
           onReveal={() => undefined}
           onEdit={() => undefined}
           onDelete={() => undefined}
-          deleting={false}
+          deletingId={undefined}
         />
       </tbody>
     </table>,

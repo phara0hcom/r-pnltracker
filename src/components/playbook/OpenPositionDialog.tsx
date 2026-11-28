@@ -32,6 +32,7 @@ import { usePlaybookAction } from './usePlaybookAction'
 import { ACCOUNT_LABEL, priceText, qty } from '~/components/format'
 import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
 import { FormField } from '~/components/trades/FormField'
+import { PendingButton } from '~/components/ui/Spinner'
 import { useDialogHistory } from '~/components/ui/useDialogHistory'
 import { useToday } from '~/components/ui/useToday'
 import { cx } from '~/lib/cx'
@@ -148,16 +149,15 @@ function NewSetup({ onCreated }: { onCreated: (id: string) => void }) {
         </p>
       ) : null}
       <div>
-        <button
-          type="button"
+        <PendingButton
           className={cx(styles.secondary, styles.small)}
-          disabled={create.pending || draft.name.trim() === ''}
+          pending={create.pending} disabled={draft.name.trim() === ''}
           onClick={() => {
             create.run(undefined)
           }}
         >
           {create.pending ? 'Creating…' : 'Create setup'}
-        </button>
+        </PendingButton>
       </div>
     </div>
   )
@@ -752,16 +752,15 @@ export function OpenPositionDialog({
                     Next
                   </button>
                 ) : (
-                  <button
-                    type="button"
+                  <PendingButton
                     className={styles.primary}
-                    disabled={submit.pending || (live && plan.supportLevel.trim() === '')}
+                    pending={submit.pending} disabled={(live && plan.supportLevel.trim() === '')}
                     onClick={() => {
                       submit.run(undefined)
                     }}
                   >
                     {submit.pending ? 'Opening…' : 'Open position'}
-                  </button>
+                  </PendingButton>
                 )}
               </div>
             </>

@@ -7,6 +7,7 @@ import { PageHeader, Section, Table } from '~/components/screen'
 import { DayOrderList } from '~/components/trades/DayOrderList'
 import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
+import { PendingButton } from '~/components/ui/Spinner'
 import { cx } from '~/lib/cx'
 import {
   EMPTY_TIME,
@@ -202,6 +203,7 @@ function Import() {
         market={trade.market}
         value={times[trade.id] ?? EMPTY_TIME}
         label={describe(trade)}
+        commitOnBlur
         onChange={(next) => {
           setTimes((prev) => ({ ...prev, [trade.id]: next }))
         }}
@@ -299,16 +301,16 @@ function Import() {
             >
               Clear
             </ConfirmButton>
-            <button
-              type="button"
+            <PendingButton
               className={styles.primary}
+              pending={doPreview.isPending}
               disabled={usableCount === 0 || busy}
               onClick={() => {
                 void upload()
               }}
             >
               {doPreview.isPending ? 'Uploading…' : 'Upload'}
-            </button>
+            </PendingButton>
           </div>
         </Section>
       ) : null}
@@ -479,9 +481,9 @@ function Import() {
             >
               Back
             </button>
-            <button
-              type="button"
+            <PendingButton
               className={styles.primary}
+              pending={doCommit.isPending}
               disabled={busy || totalChanges === 0}
               onClick={() => {
                 doCommit.mutate(payloads)
@@ -492,7 +494,7 @@ function Import() {
                 : totalChanges === 0
                   ? 'Nothing new to import'
                   : `Import ${String(totalChanges)}`}
-            </button>
+            </PendingButton>
           </div>
         </Section>
       ) : null}

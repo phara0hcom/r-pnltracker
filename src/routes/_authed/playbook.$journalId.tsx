@@ -24,6 +24,7 @@ import { usePlaybookAction } from '~/components/playbook/usePlaybookAction'
 import { Empty, PageHeader, Section } from '~/components/screen'
 import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
+import { PendingButton } from '~/components/ui/Spinner'
 import { TagInput, withDraft } from '~/components/ui/TagInput'
 import { cx } from '~/lib/cx'
 import { formatJst, resolveExecutedAt, timedMarket, toTimeInput } from '~/lib/import/executionTime'
@@ -125,6 +126,7 @@ function PlanPanel({ position, onEdit }: { position: PositionDetail; onEdit: () 
           <ConfirmButton
             size="small"
             title="Retire this exit plan"
+            pending={archive.pending}
             onConfirm={() => {
               archive.run(row.id)
             }}
@@ -248,16 +250,15 @@ function LegCard({ position, leg }: { position: PositionDetail; leg: LegView }) 
       </label>
       {dirty ? (
         <div className={styles.rowEnd}>
-          <button
-            type="button"
+          <PendingButton
             className={styles.button}
-            disabled={annotate.pending}
+            pending={annotate.pending}
             onClick={() => {
               annotate.run({ note: note.trim() })
             }}
           >
             Save note
-          </button>
+          </PendingButton>
         </div>
       ) : null}
       {/* A time only fills fills that have none; a fill's own is changed on Trades. */}
@@ -267,17 +268,16 @@ function LegCard({ position, leg }: { position: PositionDetail; leg: LegView }) 
           {/* Not hidden when it matches the time shown: that time is the first
               timed fill's, and giving it to the rest is the usual case. */}
           {resolved ? (
-            <button
-              type="button"
+            <PendingButton
               className={styles.button}
-              disabled={saveTime.pending}
+              pending={saveTime.pending}
               title="Fills it onto this leg's fills that have no time yet"
               onClick={() => {
                 saveTime.run(resolved)
               }}
             >
               Save time
-            </button>
+            </PendingButton>
           ) : null}
         </div>
       ) : null}
@@ -313,6 +313,7 @@ function Unattached({ position }: { position: PositionDetail }) {
                 <select
                   className={styles.textarea}
                   value=""
+                  disabled={reattach.pending}
                   onChange={(event) => {
                     const leg = targets.find((candidate) => candidate.firstTradeId === event.target.value)
                     if (leg?.firstTradeId) {
@@ -419,16 +420,15 @@ function Review({ position }: { position: PositionDetail }) {
       </label>
       {lessons.trim() !== position.lessons.trim() ? (
         <div className={styles.rowEnd}>
-          <button
-            type="button"
+          <PendingButton
             className={styles.button}
-            disabled={save.pending}
+            pending={save.pending}
             onClick={() => {
               save.run({ lessons: lessons.trim() })
             }}
           >
             Save lessons
-          </button>
+          </PendingButton>
         </div>
       ) : null}
       {save.problem ? <p role="alert">{save.problem}</p> : null}
@@ -510,6 +510,7 @@ function Position() {
             <ConfirmButton
               size="small"
               title="Hide it from the Playbook and archive its live exit plan. The trades stay in Trades."
+              pending={archive.pending}
               onConfirm={() => {
                 archive.run(position.id)
               }}
@@ -521,6 +522,7 @@ function Position() {
         <ConfirmButton
           size="small"
           title="Remove the position with its notes, ratings and chart images. The trades stay in Trades."
+          pending={remove.pending}
           onConfirm={() => {
             remove.run(position.id)
           }}

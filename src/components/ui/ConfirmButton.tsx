@@ -10,6 +10,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import styles from './ConfirmButton.module.scss'
+import { Spinner } from './Spinner'
 import { cx } from '~/lib/cx'
 
 const REVERT_MS = 4000
@@ -19,6 +20,7 @@ export function ConfirmButton({
   children,
   confirmLabel = 'Sure?',
   disabled,
+  pending = false,
   className,
   title,
   size = 'normal',
@@ -29,6 +31,8 @@ export function ConfirmButton({
   /** Shown once armed. Keep it short — it replaces the label in place. */
   confirmLabel?: string
   disabled?: boolean
+  /** The confirmed action is in flight: disabled, with a spinner. */
+  pending?: boolean
   className?: string
   title?: string
   size?: 'normal' | 'small'
@@ -50,10 +54,12 @@ export function ConfirmButton({
   return (
     <button
       type="button"
-      disabled={disabled}
+      disabled={disabled ?? pending}
+      aria-busy={pending || undefined}
       title={title}
       className={cx(
         styles.button,
+        pending && styles.pending,
         size === 'small' && styles.small,
         variant === 'text' && styles.text,
         armed && styles.armed,
@@ -79,6 +85,7 @@ export function ConfirmButton({
       }}
       onBlur={disarm}
     >
+      {pending ? <Spinner /> : null}
       {armed ? confirmLabel : children}
     </button>
   )

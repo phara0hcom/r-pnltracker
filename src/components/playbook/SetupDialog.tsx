@@ -11,6 +11,7 @@ import { Frame } from './PositionDialogs'
 import { SetupFields, toSetupDraft, toSetupInput } from './SetupFields'
 import { usePlaybookAction } from './usePlaybookAction'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
+import { PendingButton } from '~/components/ui/Spinner'
 import { cx } from '~/lib/cx'
 import type { Criterion } from '~/lib/playbook/types'
 import { archiveSetup, createSetupInline, updateSetup, type ActionResult } from '~/server/playbook'
@@ -64,7 +65,7 @@ export function SetupDialog({
             <ConfirmButton
               variant="text"
               className={styles.footerGap}
-              disabled={archive.pending}
+              pending={archive.pending}
               title="Its positions stay on the Playbook, and its name becomes free"
               onConfirm={() => {
                 archive.run(setup.id)
@@ -76,9 +77,9 @@ export function SetupDialog({
           <button type="button" className={cx(styles.secondary, !setup && styles.footerGap)} onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className={styles.primary} disabled={save.pending || draft.name.trim() === ''}>
+          <PendingButton type="submit" className={styles.primary} pending={save.pending} disabled={draft.name.trim() === ''}>
             {save.pending ? 'Saving…' : setup ? 'Save' : 'Create setup'}
-          </button>
+          </PendingButton>
         </div>
       </form>
     </Frame>

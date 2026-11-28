@@ -38,7 +38,7 @@ export const TradeReadRow = memo(function TradeReadRow({
   onReveal,
   onEdit,
   onDelete,
-  deleting,
+  deletingId,
 }: {
   row: TradeRow
   /**
@@ -58,7 +58,8 @@ export const TradeReadRow = memo(function TradeReadRow({
   onReveal: (anchor: HTMLElement, name: string) => void
   onEdit: (id: string) => void
   onDelete: (row: TradeRow) => void
-  deleting: boolean
+  /** The trade whose delete is in flight; every row's Delete waits for it. */
+  deletingId: string | undefined
 }) {
   // A US close is coloured by its dollar result — the figure it shows first.
   const realized = row.realizedUsd ?? row.realizedJpy
@@ -209,7 +210,8 @@ export const TradeReadRow = memo(function TradeReadRow({
               onConfirm={() => {
                 onDelete(row)
               }}
-              disabled={deleting}
+              disabled={deletingId !== undefined}
+              pending={deletingId === row.id}
               className={styles.action}
               confirmLabel="Delete?"
               title="Soft delete — recoverable, and a re-import will not resurrect it"

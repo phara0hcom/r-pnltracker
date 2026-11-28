@@ -19,6 +19,7 @@ import { useState } from 'react'
 import styles from './ExitSettingsForm.module.scss'
 import { toFieldErrors } from './fieldErrors'
 import { FormField } from '~/components/trades/FormField'
+import { PendingButton } from '~/components/ui/Spinner'
 import { cx } from '~/lib/cx'
 import { TRAILING_METHODS, type TrailingMethod } from '~/lib/exit/types'
 import { reportError } from '~/lib/observability/report'
@@ -192,13 +193,13 @@ export function ExitSettingsForm({
 
       <div className={styles.actions}>
         {save.isSuccess ? <span className={styles.saved}>Saved</span> : null}
-        <button
+        <PendingButton
           type="submit"
           className={cx(styles.primary, save.isPending && styles.busy)}
-          disabled={save.isPending}
+          pending={save.isPending}
         >
           {save.isPending ? 'Saving…' : 'Save settings'}
-        </button>
+        </PendingButton>
       </div>
     </form>
   )

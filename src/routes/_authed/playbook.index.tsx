@@ -21,6 +21,7 @@ import { AccountFilterControl } from '~/components/ui/AccountFilterControl'
 import { useAccountFilter } from '~/components/ui/AccountSwitch'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
 import { MarketFilterControl } from '~/components/ui/MarketFilterControl'
+import { PendingButton } from '~/components/ui/Spinner'
 import { marketParam } from '~/lib/marketScope'
 import {
   KIND_FILTERS,
@@ -47,7 +48,16 @@ export const Route = createFileRoute('/_authed/playbook/')({
 
 const KIND_LABEL: Record<KindFilter, string> = { REAL: 'Real', PAPER: 'Paper', ALL: 'Real and paper' }
 
-function NeedsAction({ rows, onArchive }: { rows: PositionRow[]; onArchive: (planId: string) => void }) {
+function NeedsAction({
+  rows,
+  onArchive,
+  archiving,
+}: {
+  rows: PositionRow[]
+  onArchive: (planId: string) => void
+  /** The plan whose archive is in flight. */
+  archiving: string | undefined
+}) {
   return (
     <Section
       title="Needs action"
@@ -74,6 +84,7 @@ function NeedsAction({ rows, onArchive }: { rows: PositionRow[]; onArchive: (pla
                   <ConfirmButton
                     size="small"
                     title="Retire this exit plan"
+                    pending={archiving === plan.id}
                     onConfirm={() => {
                       onArchive(plan.id)
                     }}
@@ -169,16 +180,15 @@ function Playbook() {
           <span>
             {data.plansToFile} exit plan{data.plansToFile === 1 ? '' : 's'} from before the Playbook.
           </span>
-          <button
-            type="button"
+          <PendingButton
             className={styles.openButton}
-            disabled={file.pending}
+            pending={file.pending}
             onClick={() => {
               file.run(undefined)
             }}
           >
             {file.pending ? 'Filing…' : `File ${String(data.plansToFile)} existing exit plan${data.plansToFile === 1 ? '' : 's'} in the Playbook`}
-          </button>
+          </PendingButton>
         </div>
       ) : null}
 
@@ -196,6 +206,7 @@ function Playbook() {
                 </span>
                 <ConfirmButton
                   size="small"
+                  pending={archive.pendingInput === plan.planId}
                   onConfirm={() => {
                     archive.run(plan.planId)
                   }}
@@ -217,6 +228,7 @@ function Playbook() {
       {needing > 0 ? (
         <NeedsAction
           rows={data.needsAction}
+          archiving={archive.pendingInput}
           onArchive={(id) => {
             archive.run(id)
           }}

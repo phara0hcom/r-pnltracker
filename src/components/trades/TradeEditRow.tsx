@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ACCOUNT_LABEL } from './accountLabel'
 import { ExecutionTimeInput } from './ExecutionTimeInput'
 import styles from './TradesTable.module.scss'
+import { PendingButton } from '~/components/ui/Spinner'
 import { cx } from '~/lib/cx'
 import {
   timedMarket,
@@ -244,16 +245,15 @@ export function TradeEditRow({
         {visible.has('actions') && (
           <td className={styles.actions}>
             <div className={styles.actions}>
-              <button
-                type="button"
+              <PendingButton
                 className={cx(styles.action, styles.primary)}
                 onClick={() => {
                   save.mutate()
                 }}
-                disabled={save.isPending}
+                pending={save.isPending}
               >
                 {save.isPending ? 'Saving…' : 'Save'}
-              </button>
+              </PendingButton>
               <button type="button" className={styles.action} onClick={onCancel}>
                 Cancel
               </button>

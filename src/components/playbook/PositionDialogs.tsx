@@ -11,6 +11,7 @@ import { usePlaybookAction } from './usePlaybookAction'
 import { priceText, qty } from '~/components/format'
 import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
 import { FormField } from '~/components/trades/FormField'
+import { PendingButton } from '~/components/ui/Spinner'
 import { useDialogHistory } from '~/components/ui/useDialogHistory'
 import { cx } from '~/lib/cx'
 import { EMPTY_TIME, resolveExecutedAt, timedMarket, toTimeInput, type TimeInput } from '~/lib/import/executionTime'
@@ -76,9 +77,9 @@ function Footer({
         <button type="button" className={styles.secondary} onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className={styles.primary} disabled={pending || disabled} onClick={onSubmit}>
+        <PendingButton className={styles.primary} pending={pending} disabled={disabled} onClick={onSubmit}>
           {pending ? 'Saving…' : label}
-        </button>
+        </PendingButton>
       </div>
     </>
   )

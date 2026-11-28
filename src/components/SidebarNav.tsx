@@ -11,11 +11,13 @@
  */
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { Link, useRouterState } from '@tanstack/react-router'
+import { useState } from 'react'
 import { NAV_ICONS, type NavRoute } from './icons/NavIcons'
 import styles from './SidebarNav.module.scss'
 import { clearSavedCopies } from '~/components/offline/offlineStore'
 import { useAccountFilter } from '~/components/ui/AccountSwitch'
 import { useRememberedMarketParam } from '~/components/ui/rememberedMarket'
+import { Spinner } from '~/components/ui/Spinner'
 import { signOut } from '~/lib/auth-client'
 import { cx } from '~/lib/cx'
 import type { SessionUser } from '~/lib/session'
@@ -92,6 +94,8 @@ export function SidebarNav({
   const [account] = useAccountFilter()
   const market = useRememberedMarketParam()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  // Never reset: every path out of sign-out ends in a full-page redirect.
+  const [signingOut, setSigningOut] = useState(false)
 
   return (
     /*
@@ -160,7 +164,10 @@ export function SidebarNav({
           <button
             type="button"
             className={cx(styles.signOut, collapsed && styles.signOutRail)}
+            disabled={signingOut}
+            aria-busy={signingOut || undefined}
             onClick={() => {
+              setSigningOut(true)
               /*
                * The saved figures go first, and are not held up by sign-out:
                * with no network `signOut` rejects, and the device must still be
@@ -175,6 +182,11 @@ export function SidebarNav({
                 })
             }}
           >
+            {signingOut ? (
+              <span className={cx(styles.navIcon, styles.navIconBusy)}>
+                <Spinner />
+              </span>
+            ) : (
             <svg
               className={styles.navIcon}
               viewBox="0 0 16 16"
@@ -189,6 +201,7 @@ export function SidebarNav({
               <path d="M6 14H3.5A1.5 1.5 0 0 1 2 12.5v-9A1.5 1.5 0 0 1 3.5 2H6" />
               <path d="M10.5 11 14 8l-3.5-3M14 8H6" />
             </svg>
+            )}
             <span className={collapsed ? 'visually-hidden' : undefined}>Sign out</span>
           </button>
         </RailLabel>

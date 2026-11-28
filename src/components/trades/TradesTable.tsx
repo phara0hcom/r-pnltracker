@@ -21,6 +21,7 @@ import { useColumnWidths, type ColumnWidths } from './useColumnWidths'
 import { TableToolbar } from '~/components/screen'
 import { ColumnMenu } from '~/components/ui/ColumnMenu'
 import { FilterDialog } from '~/components/ui/FilterDialog'
+import { PendingButton } from '~/components/ui/Spinner'
 import { useColumnVisibility } from '~/components/ui/useColumnVisibility'
 import { useIsMobile } from '~/components/ui/useIsMobile'
 import type { TableColumn } from '~/lib/table/columns'
@@ -229,11 +230,11 @@ export function TradesTable({
             onReveal={onReveal}
             onEdit={onEdit}
             onDelete={onDelete}
-            deleting={del.isPending}
+            deletingId={del.isPending ? del.variables : undefined}
           />
         ),
       ),
-    [rows, editingId, onEdit, onSaved, onDelete, del.isPending, columns.visible, onReveal],
+    [rows, editingId, onEdit, onSaved, onDelete, del.isPending, del.variables, columns.visible, onReveal],
   )
 
   const headerProps = { onResizeStart, onResizeKey }
@@ -246,15 +247,15 @@ export function TradesTable({
           <span>
             Deleted {justDeleted.symbol} {justDeleted.tradeDate}.
           </span>
-          <button
-            type="button"
+          <PendingButton
             className={styles.undoButton}
+            pending={undo.isPending}
             onClick={() => {
               undo.mutate(justDeleted.id)
             }}
           >
             Undo
-          </button>
+          </PendingButton>
         </div>
       ) : null}
 

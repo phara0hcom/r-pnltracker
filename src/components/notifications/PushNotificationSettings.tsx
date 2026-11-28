@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import styles from './PushNotificationSettings.module.scss'
 import { disablePush, enablePush, refreshPushState, usePush } from './pushStore'
+import { PendingButton } from '~/components/ui/Spinner'
 import { pushConfigured } from '~/lib/notifications/vapid'
 import { countMyPushSubscriptions } from '~/server/notifications'
 
@@ -55,16 +56,15 @@ export function PushNotificationSettings() {
             }.`
           : 'Get a notification on this device whenever an exit-rule recommendation changes.'}
       </p>
-      <button
-        type="button"
+      <PendingButton
         className={styles.button}
-        disabled={state.pending}
+        pending={state.pending}
         onClick={() => {
           void toggle()
         }}
       >
         {state.pending ? 'Working…' : state.subscribed ? 'Disable on this device' : 'Enable on this device'}
-      </button>
+      </PendingButton>
       {state.error ? <p className={styles.error}>{state.error}</p> : null}
     </div>
   )

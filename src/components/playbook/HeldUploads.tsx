@@ -6,6 +6,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { discardHeld, retryHeld, useHeldImages } from './heldImages'
 import styles from './Images.module.scss'
+import { Spinner } from '~/components/ui/Spinner'
 
 export function HeldUploads({ journalId }: { journalId: string }) {
   const held = useHeldImages(journalId)
@@ -25,7 +26,15 @@ export function HeldUploads({ journalId }: { journalId: string }) {
                   Not uploaded: {item.problem}
                 </span>
               ) : (
-                <span className={styles.muted}>{item.status === 'UPLOADING' ? 'Uploading…' : 'Waiting to upload…'}</span>
+                <span className={styles.muted}>
+                  {item.status === 'UPLOADING' ? (
+                    <>
+                      <Spinner /> Uploading…
+                    </>
+                  ) : (
+                    'Waiting to upload…'
+                  )}
+                </span>
               )}
             </div>
             {item.status === 'FAILED' ? (

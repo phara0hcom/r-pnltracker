@@ -32,6 +32,7 @@ import { CloseIcon } from '~/components/icons/CloseIcon'
 import { MarketInline } from '~/components/pnl/MarketSplit'
 import { DayOrderList, type DayOrderItem } from '~/components/trades/DayOrderList'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
+import { PendingButton } from '~/components/ui/Spinner'
 import { TagInput, withDraft } from '~/components/ui/TagInput'
 import { useDialogHistory } from '~/components/ui/useDialogHistory'
 import { useIsMobile } from '~/components/ui/useIsMobile'
@@ -246,16 +247,15 @@ export function NoteDialog({
               >
                 Cancel
               </button>
-              <button
-                type="button"
+              <PendingButton
                 className={cx(styles.button, styles.primary)}
-                disabled={saveOrder.isPending}
+                pending={saveOrder.isPending}
                 onClick={() => {
                   saveOrder.mutate(ordering.map((item) => item.id))
                 }}
               >
                 {saveOrder.isPending ? 'Saving…' : 'Save order'}
-              </button>
+              </PendingButton>
               <span className={styles.orderError} role="status">
                 {orderError ?? (saveOrder.isError ? 'Could not save the order.' : '')}
               </span>

@@ -16,6 +16,7 @@ import styles from './Images.module.scss'
 import { usePlaybookAction } from './usePlaybookAction'
 import { Empty, Section } from '~/components/screen'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
+import { PendingButton } from '~/components/ui/Spinner'
 import type { GalleryImage } from '~/lib/playbook/images'
 import type { ImagePhase } from '~/lib/playbook/types'
 import { deleteImage, updateImage, type ActionResult } from '~/server/playbook'
@@ -48,9 +49,9 @@ function ImageActions({ image }: { image: GalleryImage }) {
         >
           <ImageFields value={values} onChange={setValues} />
           <div className={styles.cardActions}>
-            <button type="submit" className={styles.button} disabled={save.pending}>
+            <PendingButton type="submit" className={styles.button} pending={save.pending}>
               {save.pending ? 'Saving…' : 'Save'}
-            </button>
+            </PendingButton>
             <button
               type="button"
               className={styles.button}
@@ -76,7 +77,7 @@ function ImageActions({ image }: { image: GalleryImage }) {
           </button>
           <ConfirmButton
             size="small"
-            disabled={remove.pending}
+            pending={remove.pending}
             title="Delete this image"
             onConfirm={() => {
               remove.run(image.id)
