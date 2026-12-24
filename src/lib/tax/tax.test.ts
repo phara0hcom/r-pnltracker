@@ -10,6 +10,7 @@ import { loadAllStatements, loadAllTrades } from '../import/loadFixtures'
 import { runEngine } from '../pnl/engine'
 import { attributeDividends, grossUpDividend, payoutAssetClass, withholdingInYen, yenOf } from './dividends'
 import { buildYearOverYear, summarizeYear, taxYearOf } from './report'
+import { makeTrade } from '~/test/trade'
 
 const trades = loadAllTrades().trades
 const statements = loadAllStatements()
@@ -316,5 +317,36 @@ describe('totals across years', () => {
       // A year's split is of the figure above it, dividends or not.
       expect(year.incomeTaxPortion.add(year.localTaxPortion).toFixed()).toBe(year.estimatedCapitalGainsTax.toFixed())
     }
+  })
+})
+
+describe('a share that moved between accounts before its dividend was paid', () => {
+  const share = (accountType: 'SPECIFIC' | 'NISA_GROWTH', side: 'BUY' | 'SELL', date: string, quantity: number) =>
+    makeTrade({
+      symbol: '8411',
+      name: 'みずほフィナンシャルG',
+      accountType,
+      side,
+      tradeDate: date,
+      settleDate: date,
+      quantity: new Decimal(quantity),
+    })
+  const payout = {
+    payDate: '2026-06-08',
+    symbol: 'みずほフィナンシャルG',
+    name: 'みずほフィナンシャルG',
+    accountType: 'SPECIFIC' as const,
+    kind: 'DIVIDEND' as const,
+    netAmount: new Decimal(7969),
+    currency: 'JPY' as const,
+    sourceRowHash: 'x',
+    sourceFile: 'x.csv',
+  }
+
+  it('is not claimed to be certain', () => {
+    const held = [share('SPECIFIC', 'BUY', '2025-01-10', 1000), share('NISA_GROWTH', 'BUY', '2025-01-10', 100)]
+    const sold = share('SPECIFIC', 'SELL', '2026-05-12', 1000)
+    expect(attributeDividends([payout], [...held, sold])[0]!.attributionConfident).toBe(false)
+    expect(attributeDividends([payout], held)[0]!.attributionConfident).toBe(true)
   })
 })

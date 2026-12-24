@@ -47,7 +47,7 @@ export interface AttributedDividend extends NormalizedDividend {
   incomeTaxJpy?: Decimal | null
   localTaxJpy?: Decimal | null
   isTaxable: boolean
-  /** False when no holding could be found and the account was inferred. */
+  /** False when the account was inferred: no holding was found, or it moved between accounts. */
   attributionConfident: boolean
 }
 
@@ -189,6 +189,27 @@ function lastKnownAccount(
   return priorTrades[0]?.accountType ?? null
 }
 
+/** How long before a share's dividend is paid its record date can be. */
+const RECORD_DATE_WINDOW_DAYS = 120
+
+/**
+ * Whether trades since a possible record date moved an instrument between accounts.
+ *
+ * Entitlement is fixed on the record date, which no statement gives and which
+ * comes months before payment, while a payment is matched to the holdings on the
+ * day it is paid. If only one account traded or held it in between, both days
+ * name the same account; if two did, the match is a guess and must say so.
+ */
+function accountsShifted(trades: NormalizedTrade[], symbol: string, payDate: string): boolean {
+  const from = new Date(Date.parse(payDate) - RECORD_DATE_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10)
+  const moved = trades.some(
+    (trade) => trade.symbol === symbol && trade.settleDate > from && trade.settleDate <= payDate,
+  )
+  if (!moved) return false
+  const accounts = [...holdingsAt(trades, symbol, from), ...holdingsAt(trades, symbol, payDate)]
+  return new Set(accounts.map((holding) => holding.accountType)).size > 1
+}
+
 /**
  * Assign each dividend to the account that earned it and compute withholding.
  *
@@ -222,11 +243,13 @@ export function attributeDividends(
     const holdings = resolvedSymbol ? holdingsAt(trades, resolvedSymbol, first.payDate) : []
     // Largest payment ↔ largest holding; both lists are sorted descending, so
     // position `rank` in one lines up with `rank` in the other.
+    const shifted =
+      first.kind === 'DIVIDEND' && resolvedSymbol !== null && accountsShifted(trades, resolvedSymbol, first.payDate)
     const largestFirst = [...payouts].sort((left, right) => right.netAmount.cmp(left.netAmount))
 
     largestFirst.forEach((payout, rank) => {
       let account = holdings[rank]?.accountType ?? null
-      let confident = account != null
+      let confident = account != null && !shifted
 
       if (!account && resolvedSymbol) {
         // Paid after the position closed — a dividend's record date precedes

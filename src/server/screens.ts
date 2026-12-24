@@ -475,9 +475,6 @@ export interface DividendScreenData {
    */
   usHoldings: {
     tickerCount: number
-    longestHoldDays: number
-    /** Tickers whose longest continuous hold stayed under a month. */
-    shortHoldCount: number
     /** Tickers held long enough to plausibly span a quarterly record date. */
     quarterSpanning: { symbol: string; days: number }[]
   }
@@ -634,12 +631,9 @@ export const getDividends = createServerFn({ method: 'GET' })
           ),
         )
         const entries = [...longestBySymbol.entries()]
-        const A_MONTH = 31
         const A_QUARTER = 90
         return {
           tickerCount: entries.length,
-          longestHoldDays: Math.max(0, ...entries.map(([, days]) => days)),
-          shortHoldCount: entries.filter(([, days]) => days < A_MONTH).length,
           quarterSpanning: entries
             .filter(([, days]) => days >= A_QUARTER)
             .map(([symbol, days]) => ({ symbol, days }))

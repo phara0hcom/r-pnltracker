@@ -128,7 +128,25 @@ export function parseTorizan(text: string, sourceFile: string): ParseResult {
     }
   }
 
+  distinguishRepeats(result.dividends)
+  distinguishRepeats(result.cashMovements)
   return result
+}
+
+/**
+ * Gives a row identical to an earlier one in the same statement its own hash.
+ *
+ * Equal holdings in two exempt accounts are paid the same amount on the same
+ * day, one ledger row each; sharing a hash, the second was dropped as already
+ * imported. Only the repeats change, so hashes stored before this still match.
+ */
+function distinguishRepeats(rows: { sourceRowHash: string }[]): void {
+  const seen = new Map<string, number>()
+  for (const row of rows) {
+    const nth = seen.get(row.sourceRowHash) ?? 0
+    seen.set(row.sourceRowHash, nth + 1)
+    if (nth > 0) row.sourceRowHash = rowHash([row.sourceRowHash, nth])
+  }
 }
 
 /**

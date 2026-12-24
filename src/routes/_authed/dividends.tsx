@@ -67,7 +67,7 @@ function RecentPaymentRow({ row }: { row: DividendRow }) {
       <span className={styles.recentAmounts}>
         <span className={styles.recentNet}>{paid(row, 'net')}</span>
         <span className={styles.recentSub}>
-          {tax === 0 ? `${paid(row, 'gross')} gross · tax-free` : `${paid(row, 'gross')} − ${money(tax, row.currency)}`}
+          {!row.isTaxable ? `${paid(row, 'gross')} gross · tax-free` : `${paid(row, 'gross')} − ${money(tax, row.currency)}`}
         </span>
       </span>
     </div>
@@ -120,7 +120,7 @@ const PAYOUT_COLUMNS: PayoutColumn[] = [
         {row.confident ? null : (
           <span
             className={css.inferred}
-            title="The paying account was inferred: the statement's cash ledger has no account column, and the position had already closed when this was paid."
+            title="The paying account was inferred: the statement's cash ledger has no account column, and the holdings on the pay date do not settle it."
           >
             inferred
           </span>
@@ -193,6 +193,7 @@ function Dividends() {
   const shown = PAYOUT_COLUMNS.filter((column) => columns.visible.has(column.key))
 
   const { totals, usHoldings: us } = data
+  const hasUsShareIncome = data.rows.some((row) => row.assetClass === 'US_EQUITY')
   const taxFreeShare =
     Number(totals.gross) > 0 ? Number(totals.taxFreeGross) / Number(totals.gross) : null
 
@@ -257,7 +258,7 @@ function Dividends() {
       </thead>
       <tbody>
         {data.bySymbol.map((summary) => (
-          <tr key={summary.symbol}>
+          <tr key={`${summary.symbol}-${summary.currency}`}>
             <td>
               <InstrumentLink symbol={summary.symbol} name={summary.name} assetClass={summary.assetClass} />
             </td>
@@ -326,34 +327,34 @@ function Dividends() {
       {data.hasInferred ? (
         <p className={styles.note}>
           Rows marked <strong>inferred</strong> had their account guessed. The cash ledger names no
-          account, so attribution matches the payment against holdings — which fails when the
-          position was already sold by the pay date. It affects which bucket the income is reported
-          in, not the amount.
+          account, so attribution matches the payment against holdings — which cannot be relied on when
+          the position was sold or moved between accounts before the pay date, or is not in the trade
+          history at all. Net is exact either way; gross and tax depend on the account.
         </p>
       ) : null}
 
-      {us.tickerCount > 0 ? (
+      {us.tickerCount > 0 && !hasUsShareIncome ? (
         <p className={styles.gap}>
-          <strong>No US dividend income is recorded</strong>, across {us.tickerCount} US tickers.
-          Most likely there was none to record: {us.shortHoldCount} of {us.tickerCount} were held
-          under a month, which rarely spans a quarterly record date — you have to hold through the
-          ex-dividend date to be paid at all.
+          <strong>No US share dividends are recorded</strong>, across {us.tickerCount} US tickers.
+          Rakuten reports them in a separate 外国株式配当金計算書, which cannot be imported yet, so any
+          that were paid are missing here.{' '}
           {us.quarterSpanning.length > 0 ? (
             <>
-              {' '}
-              The exceptions are{' '}
+              Most likely to have paid one:{' '}
               {us.quarterSpanning.map((ticker, index) => (
                 <span key={ticker.symbol}>
                   {index > 0 ? (index === us.quarterSpanning.length - 1 ? ' and ' : ', ') : ''}
                   <strong>{ticker.symbol}</strong> ({ticker.days}d)
                 </span>
               ))}
-              , held long enough to cross one.
+              , held long enough to cross a quarterly record date.
             </>
-          ) : null}{' '}
-          Worth knowing either way: Rakuten publishes foreign dividends only in a separate
-          外国株式配当金計算書, which is in neither the trade history nor the 取引残高報告書 — so
-          this screen could not show a US payment even if one had been made.
+          ) : (
+            <>
+              None was held for a full quarter, and you have to hold through the ex-dividend date to
+              be paid, so there may have been none.
+            </>
+          )}
         </p>
       ) : null}
     </Section>
@@ -387,7 +388,7 @@ function Dividends() {
 
       {data.rows.length === 0 ? (
         <Empty>
-          No dividends recorded. They come from 取引残高報告書 statements — the trade history
+          {account === 'ALL' ? 'No dividends recorded.' : `No dividends in ${account === 'NISA' ? 'NISA' : '特定'}.`} They come from 取引残高報告書 statements — the trade history
           exports do not contain them.
         </Empty>
       ) : isMobile ? (
@@ -425,11 +426,10 @@ function Dividends() {
                   <RecentPaymentRow key={`${row.payDate}-${row.symbol}-${String(index)}`} row={row} />
                 ))}
               </div>
-              {us.tickerCount > 0 ? (
+              {us.tickerCount > 0 && !hasUsShareIncome ? (
                 <p className={styles.spNote}>
-                  No US dividend income is recorded across {us.tickerCount} US tickers — Rakuten
-                  publishes foreign dividends only in a separate 外国株式配当金計算書, in neither
-                  export.
+                  No US share dividends are recorded across {us.tickerCount} US tickers — Rakuten
+                  reports them in a separate 外国株式配当金計算書, which cannot be imported yet.
                 </p>
               ) : null}
             </>
