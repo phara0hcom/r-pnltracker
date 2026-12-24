@@ -41,10 +41,11 @@ export const getFrameworkSettings = createServerFn({ method: 'GET' })
     ])
     return {
       settings: {
-        targetMultiple: settings.targetMultiple.toFixed(2),
-        partialExitFraction: settings.partialExitFraction.toFixed(2),
-        initialStopAtrMultiple: settings.initialStopAtrMultiple.toFixed(2),
-        trailingAtrMultiple: settings.trailingAtrMultiple.toFixed(2),
+        // Exact: the form saves back everything it was given.
+        targetMultiple: settings.targetMultiple.toFixed(),
+        partialExitFraction: settings.partialExitFraction.toFixed(),
+        initialStopAtrMultiple: settings.initialStopAtrMultiple.toFixed(),
+        trailingAtrMultiple: settings.trailingAtrMultiple.toFixed(),
         timeStopDays: settings.timeStopDays,
         trailingMethod: settings.trailingMethod,
         staleTradingDays: settings.staleTradingDays,

@@ -1,8 +1,8 @@
 /**
  * Price refresh and manual overrides.
  *
- * Refresh is lazy — triggered by visiting a screen, never by a cron — because
- * the Finnhub free tier is quota-limited. Only open positions are fetched, and
+ * Refresh runs when the owner presses the button in Settings, never on a visit
+ * or a cron, because the Finnhub free tier is quota-limited. Only open positions are fetched, and
  * only when the stored quote is older than the TTL.
  */
 import { createServerFn } from '@tanstack/react-start'
@@ -18,7 +18,7 @@ import { fxRates as schemaFx, instruments, priceCache, priceOverrides } from '~/
 import { listTrades } from '~/db/trades.service'
 import type { AssetClass } from '~/lib/domain/types'
 import { reportError, reportWarning } from '~/lib/observability/report'
-import { runEngine } from '~/lib/pnl/engine'
+import { runEngine, type PositionState } from '~/lib/pnl/engine'
 import {
   checkFinnhub,
   checkFx,
@@ -29,6 +29,15 @@ import {
   type ProviderCheck,
 } from '~/lib/prices/providers'
 import { quotedPrice, storedPrice } from '~/lib/prices/quoteUnit'
+
+/**
+ * One open position per instrument. The engine keeps one per account, and a
+ * price is the instrument's: a stock in 特定 and NISA was fetched, counted and
+ * listed twice.
+ */
+const heldInstruments = (positions: readonly PositionState[]): PositionState[] => [
+  ...new Map(positions.map((position) => [position.symbol, position])).values(),
+]
 
 /** Intraday TTL. A quote younger than this is not re-fetched. */
 const TTL_MS = 15 * 60_000
@@ -56,7 +65,7 @@ export const refreshPrices = createServerFn({ method: 'POST' })
   .middleware([authed])
   .handler(async ({ context }): Promise<RefreshResult> => {
     const records = await listTrades(context.userId)
-    const { positions } = runEngine(records.map((record) => record.trade))
+    const positions = heldInstruments(runEngine(records.map((record) => record.trade)).positions)
 
     const [cached, overridden] = await Promise.all([
       db.select().from(priceCache),
@@ -203,7 +212,7 @@ export const listPrices = createServerFn({ method: 'GET' })
   .middleware([authed])
   .handler(async ({ context }): Promise<PriceEntry[]> => {
     const records = await listTrades(context.userId)
-    const { positions } = runEngine(records.map((record) => record.trade))
+    const positions = heldInstruments(runEngine(records.map((record) => record.trade)).positions)
     const ids = positions.map((position) => instrumentId(position.symbol))
     if (ids.length === 0) return []
 
@@ -262,6 +271,8 @@ const manualPriceSchema = z.object({
   price: z
     .string()
     .trim()
+    // As this screen and Rakuten print it: ¥12,345.
+    .transform((raw) => raw.replace(/[¥$,]/g, ''))
     .refine((raw) => {
       try {
         const parsed = new Decimal(raw)

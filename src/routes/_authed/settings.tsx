@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import styles from './settings.module.scss'
 import { ExitSettingsForm } from '~/components/exits/ExitSettingsForm'
+import { toFieldErrors } from '~/components/exits/fieldErrors'
 import { EXIT_SETTINGS_ANCHOR } from '~/components/exits/settingsAnchor'
 import { WebhookWarning } from '~/components/exits/WebhookWarning'
 import { ASSET_LABEL } from '~/components/format'
@@ -69,7 +70,8 @@ function Settings() {
 
   const refresh = useMutation({
     mutationFn: () => refreshPrices(),
-    onSuccess: () => {
+    // On failure too: prices are written one by one, so some may have landed.
+    onSettled: () => {
       void queryClient.invalidateQueries()
     },
   })
@@ -82,7 +84,9 @@ function Settings() {
     // `via` only says which button to spin: Save with an empty box clears too.
     mutationFn: ({ symbol, price }: { symbol: string; price: string | null; via?: 'clear' }) =>
       setManualPrice({ data: { symbol, price } }),
-    onSuccess: () => {
+    onSuccess: (_result, { symbol }) => {
+      // The box goes back to showing what is stored.
+      setDrafts(({ [symbol]: _saved, ...rest }) => rest)
       void queryClient.invalidateQueries()
     },
   })
@@ -96,7 +100,7 @@ function Settings() {
     <>
       <PageHeader
         title="Settings"
-        meta="Prices are fetched on visit, never on a schedule — the Finnhub free tier is quota-limited."
+        meta="Prices update when you refresh them here, or when a TradingView bar arrives — never on their own."
       >
         <PendingButton
           className={styles.primary}
@@ -109,6 +113,11 @@ function Settings() {
         </PendingButton>
       </PageHeader>
 
+      {refresh.isError ? (
+        <p className={styles.status} role="alert">
+          The refresh did not finish. Prices it had already fetched are kept — try again for the rest.
+        </p>
+      ) : null}
       {refresh.data ? (
         <p className={styles.status}>
           Tried {refresh.data.attempted} · updated {refresh.data.updated} · failed{' '}
@@ -144,11 +153,11 @@ function Settings() {
               </tr>
             </thead>
             <tbody>
-              {prices.map((entry) => {
+              {prices.map((entry, index) => {
                 const draft = drafts[entry.symbol] ?? entry.manualOverride ?? ''
                 const looksPerKuchi =
                   isFund(entry) && draft.trim() !== '' && Number(draft) > 0 && Number(draft) < FUND_PRICE_FLOOR
-                const hintId = `price-hint-${entry.symbol}`
+                const hintId = `price-hint-${String(index)}`
                 return (
                   <tr key={entry.symbol}>
                     <td>
@@ -213,7 +222,6 @@ function Settings() {
                             pending={saving === entry.symbol && save.variables?.via === 'clear'}
                             disabled={saving !== undefined}
                             onConfirm={() => {
-                              setDrafts((previous) => ({ ...previous, [entry.symbol]: '' }))
                               save.mutate({ symbol: entry.symbol, price: null, via: 'clear' })
                             }}
                           >
@@ -221,6 +229,11 @@ function Settings() {
                           </ConfirmButton>
                         ) : null}
                       </div>
+                      {save.isError && save.variables.symbol === entry.symbol ? (
+                        <p className={styles.unitHint} role="alert">
+                          Not saved: {Object.values(toFieldErrors(save.error)).join(' ')}
+                        </p>
+                      ) : null}
                       {looksPerKuchi ? (
                         <p id={hintId} className={styles.unitHint}>
                           That reads as a price per 口. Enter the 基準価額 per 10,000 口, as Rakuten
@@ -237,7 +250,7 @@ function Settings() {
 
         {unpriced.length > 0 ? (
           <p className={styles.note}>
-            {unpriced.length} position{unpriced.length === 1 ? '' : 's'} have no price at all, so
+            {unpriced.length} holding{unpriced.length === 1 ? ' has' : 's have'} no price at all, so
             they show no market value or unrealized P&L anywhere in the app. Entering a manual price
             fixes that — a manual value always wins over a fetched one.
           </p>
