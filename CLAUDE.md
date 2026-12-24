@@ -216,6 +216,8 @@ derivation and sources.
   the import commits, never inside it. The site answers a day it has no rates for with *today's*
   page, so its "As of" date is always checked. A payout with no rate yet is out of every yen total
   (`yenOf` is null) and retried on the next import or price refresh.
+- **A NISA frame belongs to the year a buy settles in** (受渡日), as Rakuten counts it: a December
+  buy that settles in January is charged to the new year (`quotaDate`).
 - **旧NISA is a separate system** and is excluded from the ¥18M lifetime cap.
 - **Exit-rule entry facts are locked**: `initialStop`, R and Target 1 are fixed from the
   entry-date ATR *and the stop/target multiples stored on the plan*, never re-read from

@@ -32,6 +32,7 @@ import {
   type NormalizedTrade,
   type TradeSide,
 } from '~/lib/domain/types'
+import { todayFor } from '~/lib/exit/calendar'
 import { orderContradictsTimes } from '~/lib/import/executionTime'
 import { todayLocal } from '~/lib/localDate'
 import { positionsInput } from '~/lib/marketScope'
@@ -39,6 +40,7 @@ import { monthWeeks } from '~/lib/monthGrid'
 import { daysUntilYearEnd } from '~/lib/nisa/daysLeft'
 import {
   ANNUAL_GROWTH_LIMIT,
+  ANNUAL_TOTAL_LIMIT,
   ANNUAL_TSUMITATE_LIMIT,
   buildNisaReport,
   legacyNisaBookValue,
@@ -217,6 +219,8 @@ export interface NisaScreenData {
   legacyBookValue: string
   /** Days from today to 31 December — the current year's annual frames expire then. */
   daysLeftInYear: number
+  /** Left in both of this year's frames, one with no buys yet counted whole. */
+  yearRemaining: string
   annual: {
     year: number
     frame: 'NISA_GROWTH' | 'NISA_TSUMITATE'
@@ -233,7 +237,9 @@ export const getNisa = createServerFn({ method: 'GET' })
   .middleware([authed])
   .handler(async ({ context }): Promise<NisaScreenData> => {
     const { trades: list, engine } = await engineFor(context.userId)
-    const year = new Date().getFullYear()
+    // The day in Japan: the server's UTC clock is a day behind it until 09:00.
+    const today = todayFor('JP')
+    const year = Number(today.slice(0, 4))
     const report = buildNisaReport(list, engine.realized, year)
 
     return {
@@ -249,7 +255,11 @@ export const getNisa = createServerFn({ method: 'GET' })
       pendingRestoration: report.lifetime.pendingRestoration.toFixed(0),
       restorationDate: report.lifetime.restorationDate,
       legacyBookValue: legacyNisaBookValue(engine.positions).toFixed(0),
-      daysLeftInYear: daysUntilYearEnd(todayLocal()),
+      daysLeftInYear: daysUntilYearEnd(today),
+      yearRemaining: report.annual
+        .filter((frame) => frame.year === year)
+        .reduce((left, frame) => left.sub(frame.limit).add(frame.remaining), ANNUAL_TOTAL_LIMIT)
+        .toFixed(0),
       annual: report.annual.map((frame) => ({
         year: frame.year,
         frame: frame.frame,

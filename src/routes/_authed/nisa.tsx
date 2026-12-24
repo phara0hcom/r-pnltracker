@@ -69,10 +69,6 @@ function Nisa() {
   const currentYearFrames = d.annual.filter((frame) => frame.year === d.year)
   const growthLimit = Number(NISA_ANNUAL_LIMITS.growth)
   const tsumitateLimit = Number(NISA_ANNUAL_LIMITS.tsumitate)
-  const currentYearLeft = currentYearFrames.reduce(
-    (running, frame) => running + Math.max(Number(frame.remaining), 0),
-    0,
-  )
 
   const lifetimeBar = (
     <LifetimeQuotaBar
@@ -93,7 +89,8 @@ function Nisa() {
       </div>
       <p className={isMobile ? styles.spSectionDesc : styles.framesDesc}>
         Use it or lose it. An unused frame expires on 31 December and never restores, whatever you
-        sell.
+        sell. A buy counts in the year it settles, so the last orders for {d.year} fall several
+        business days earlier.
       </p>
       {isMobile ? (
         <div className={styles.spFrames}>
@@ -211,7 +208,7 @@ function Nisa() {
           <StripCell label="Lifetime used" value={yen(d.lifetimeUsed)} hint="at acquisition cost" />
           <StripCell label="成長投資枠 held" value={yen(d.growthUsed)} hint={`of ${yen(d.growthSubCap)} sub-cap`} />
           <StripCell label="つみたて投資枠 held" value={yen(d.tsumitateUsed)} hint="no sub-cap" />
-          <StripCell label={`${String(d.year)} frames left`} value={yen(currentYearLeft)} tone="loss" hint="expires 31 Dec" />
+          <StripCell label={`${String(d.year)} frames left`} value={yen(d.yearRemaining)} tone="loss" hint="expires 31 Dec" />
           <StripCell label={`Restoring ${d.restorationDate}`} value={yen(d.pendingRestoration)} hint="from this year's sales" />
           <StripCell label="旧NISA" value={yen(d.legacyBookValue)} hint="outside the ¥18M pool" />
         </StatStrip>
