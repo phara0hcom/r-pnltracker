@@ -24,6 +24,7 @@ import {
   type AssetClass,
   type NormalizedTrade,
 } from '../domain/types'
+import { isRestatement } from '../import/restatedDate'
 import { poolKey, sortTradesForEngine } from '../pnl/engine'
 import type { LegSide, PositionStatus } from './types'
 
@@ -168,8 +169,8 @@ export type Resolution =
  *
  * A US restatement updates the row in place, so the anchor id survives
  * re-dating. Settlement regrouping can soft-delete it, and then the streak of
- * the same pool starting on the stored `entryDate` — or the day after, for a
- * US pool, which Rakuten re-dates by one — is the one. Anything else is
+ * the same pool starting on the stored `entryDate` — or, for a US pool, on the
+ * date Rakuten re-dates that to — is the one. Anything else is
  * `MISSING`: the position offers to relink rather than guessing.
  */
 export function resolvePosition(position: PositionAnchor, streaks: readonly HoldingStreak[]): Resolution {
@@ -180,21 +181,31 @@ export function resolvePosition(position: PositionAnchor, streaks: readonly Hold
   const byAnchor = pool.find((streak) => streak.trades.some((record) => record.id === position.anchorTradeId))
   if (byAnchor) return { kind: 'FOUND', streak: byAnchor, via: 'ANCHOR' }
 
-  const dates = [position.entryDate]
-  if (position.assetClass === 'US_EQUITY') dates.push(addDays(position.entryDate, 1))
-  for (const date of dates) {
-    const byDate = pool.find((streak) => streak.entryDate === date)
-    if (byDate) return { kind: 'FOUND', streak: byDate, via: 'FALLBACK' }
-  }
-  return { kind: 'MISSING' }
+  const byDate = startingOn(position, pool)
+  return byDate ? { kind: 'FOUND', streak: byDate, via: 'FALLBACK' } : { kind: 'MISSING' }
 }
+
+/** The streak that starts on a stored entry date, or where a US one was re-dated to. */
+function startingOn(
+  stored: Pick<PositionAnchor, 'assetClass' | 'entryDate'>,
+  pool: readonly HoldingStreak[],
+): HoldingStreak | undefined {
+  return (
+    pool.find((streak) => streak.entryDate === stored.entryDate) ??
+    pool.find((streak) => wasRedated(stored, streak.entryDate))
+  )
+}
+
+/** Settlement moved a US entry here from the date that was stored. */
+const wasRedated = (stored: Pick<PositionAnchor, 'assetClass' | 'entryDate'>, date: string): boolean =>
+  stored.assetClass === 'US_EQUITY' && isRestatement(stored.entryDate, date)
 
 /**
  * The streak an exit plan was made over — for a plan with no position yet, which
  * has only its dates to go on.
  *
- * The streak starting on the plan's entry date (or the day after, for a US pool,
- * as the anchor falls back); otherwise the one running across that date, since a
+ * The streak starting on the plan's entry date (or where settlement re-dated it,
+ * for a US pool, as the anchor falls back); otherwise the one running across that date, since a
  * plan's entry date can be typed in anywhere inside the swing. Null when the pool
  * held nothing then.
  */
@@ -203,12 +214,8 @@ export function streakOfPlan(
   streaks: readonly HoldingStreak[],
 ): HoldingStreak | null {
   const pool = streaks.filter((streak) => streak.symbol === plan.symbol && streak.accountType === plan.accountType)
-  const dates = plan.assetClass === 'US_EQUITY' ? [plan.entryDate, addDays(plan.entryDate, 1)] : [plan.entryDate]
-  for (const date of dates) {
-    const exact = pool.find((streak) => streak.entryDate === date)
-    if (exact) return exact
-  }
   return (
+    startingOn(plan, pool) ??
     pool.find(
       (streak) =>
         streak.entryDate <= plan.entryDate && (streak.closeDate === null || streak.closeDate >= plan.entryDate),
@@ -219,11 +226,11 @@ export function streakOfPlan(
 /**
  * The date a plan should carry once linked to a streak: the streak's, so it does
  * not replay bars from a mistyped day or read as superseded by the streak just
- * chosen. Except a US streak one day later, which is Rakuten re-dating the fill on
- * settlement: a plan keeps the date it was made against (`docs/exit-rules.md`).
+ * chosen. Except where that is only Rakuten re-dating a US fill on settlement — a
+ * Friday's to the Monday: a plan keeps the date it was made against (`docs/exit-rules.md`).
  */
 export function linkedPlanDate(plan: Pick<PositionAnchor, 'assetClass' | 'entryDate'>, streakDate: string): string {
-  return plan.assetClass === 'US_EQUITY' && streakDate === addDays(plan.entryDate, 1) ? plan.entryDate : streakDate
+  return wasRedated(plan, streakDate) ? plan.entryDate : streakDate
 }
 
 /** A real position's status. Paper positions use `paperStatus` in `paper.ts`. */
@@ -389,8 +396,7 @@ export function pairTypedLegs(
  *
  * Linked: from the position's own streak. Awaiting import: from the typed
  * legs — otherwise a position opened from scratch reads `POSITION_CLOSED`
- * until its trades arrive, and the notifier pushes a spurious change when
- * they do, the first evaluation having only seeded silently.
+ * until its trades arrive.
  */
 export function planShares(
   streak: HoldingStreak | null,

@@ -200,6 +200,13 @@ describe('attachAnnotations', () => {
 })
 
 describe('linkedPlanDate', () => {
+  it('keeps a Friday plan’s date when settlement moves the fill past the weekend', () => {
+    const friday = { assetClass: 'US_EQUITY' as const, entryDate: '2026-11-27' }
+    expect(linkedPlanDate(friday, '2026-11-30')).toBe('2026-11-27')
+    // Not a restatement: the plan really was made on another day.
+    expect(linkedPlanDate(friday, '2026-12-01')).toBe('2026-12-01')
+  })
+
   const plan = (assetClass: PositionAnchor['assetClass']) => ({ assetClass, entryDate: '2026-11-01' })
 
   it('follows the streak', () => {

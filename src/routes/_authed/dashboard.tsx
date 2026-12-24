@@ -226,6 +226,8 @@ function Dashboard() {
     void navigate({
       search: (prev) => ({ ...prev, back: Math.max(0, view.offset + delta) }),
       replace: true,
+      // The chart is the last block: scrolling to the top would take it off screen.
+      resetScroll: false,
     })
   }
 
@@ -240,7 +242,7 @@ function Dashboard() {
       shift(-WINDOW)
     },
     onLatest: () => {
-      void navigate({ search: (prev) => ({ ...prev, back: 0 }), replace: true })
+      void navigate({ search: (prev) => ({ ...prev, back: 0 }), replace: true, resetScroll: false })
     },
   }
 

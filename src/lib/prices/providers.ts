@@ -274,6 +274,43 @@ export interface FxQuote {
   asOf: Date
 }
 
+/** Days walked back for a published rate: past a weekend and the New Year closure. */
+const TTB_LOOKBACK_DAYS = 10
+
+/**
+ * MUFG's TTB — what the bank pays for a dollar — on a past date, or on the last
+ * business day before it when the bank was closed.
+ *
+ * TTB rather than the mid rate `fetchUsdJpy` returns, because it is the one
+ * withholding is worked out at.
+ *
+ * The page's own date is checked every time: asked for a day with no rates, the
+ * site answers 200 with *today's*, which would be stored against the wrong day
+ * for good. A failed request ends the search rather than walking back, or an
+ * outage would file an earlier day's rate for a day that has one.
+ */
+export async function fetchUsdTtb(date: string): Promise<string | null> {
+  for (let back = 0; back < TTB_LOOKBACK_DAYS; back++) {
+    const day = new Date(Date.parse(date) - back * 86_400_000)
+    // Never published on a weekend, so not worth a request.
+    if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue
+
+    const id = day.toISOString().slice(2, 10).replaceAll('-', '')
+    const html = await fetchText(`https://www.murc-kawasesouba.jp/fx/past/index.php?id=${id}`)
+    if (html === null) return null
+
+    // Only ASCII is read, so the page's Shift-JIS does not have to be decoded.
+    const asOf = /As of ([A-Z][a-z]+ \d{1,2}, \d{4})/.exec(html)?.[1]
+    if (!asOf) return null
+    if (Date.parse(`${asOf} UTC`) !== day.getTime()) continue
+
+    // Code, then TTS, then TTB.
+    const ttb = />USD<\/td>\s*<td[^>]*>[^<]*<\/td>\s*<td[^>]*>\s*(\d+(?:\.\d+)?)\s*</.exec(html)?.[1]
+    return ttb && Number(ttb) > 0 ? ttb : null
+  }
+  return null
+}
+
 /**
  * USD/JPY. Free, keyless, and verified working — unlike the equity sources.
  * Returns null on failure so the stored rate is kept.

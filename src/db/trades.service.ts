@@ -5,7 +5,7 @@
  * disappears from P&L, tax and NISA figures without being erased — which is
  * what keeps a later CSV import from resurrecting it.
  */
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 import type { NormalizedTrade } from '../lib/domain/types'
 import { orderProblem } from '../lib/import/dayOrder'
 import { poolKey } from '../lib/pnl/engine'
@@ -14,7 +14,7 @@ import {
   buildManualTrade,
   type ManualTradeParsed,
 } from '../lib/trades/manual'
-import { fromTradeRow, instrumentId, toInstrumentRow, toTradeRow } from './mappers'
+import { fromTradeRow, toInstrumentRow, toTradeRow } from './mappers'
 import { instruments, trades } from './schema'
 import { db } from './index'
 
@@ -54,54 +54,50 @@ export async function listTrades(userId: string): Promise<TradeRecord[]> {
   }))
 }
 
-/** Ensure the instrument exists before a trade references it. */
-async function upsertInstrument(trade: NormalizedTrade): Promise<void> {
+/**
+ * Ensure the instrument exists before a trade references it.
+ *
+ * An existing one is renamed only when a name was typed. Statements identify
+ * shares by name alone, so overwriting it with the ticker, or with another
+ * company's, would leave later dividends matching no holding.
+ */
+async function upsertInstrument(trade: NormalizedTrade, named: boolean): Promise<void> {
   await db
     .insert(instruments)
     .values(toInstrumentRow(trade))
     .onConflictDoUpdate({
       target: instruments.symbol,
-      // Keep the most recent name, class and currency; the symbol is the stable
-      // identity. Class and currency are refreshed rather than left alone so a
+      // The symbol is the stable identity. Class and currency are refreshed rather than left alone so a
       // hand-entered trade can correct a row an import classified wrongly —
       // every trade the engine sees reads its asset class back from here.
-      set: { name: trade.name, assetClass: trade.assetClass, currency: trade.currency },
+      set: { ...(named ? { name: trade.name } : {}), assetClass: trade.assetClass, currency: trade.currency },
     })
 }
 
 /**
- * How many manual trades already share this natural key.
+ * The first sequence salt whose hash is free, so entering the same fill twice on
+ * purpose produces two distinct rows rather than a collision.
  *
- * Used as the sequence salt so entering the same fill twice on purpose produces
- * two distinct rows rather than a silent no-op.
+ * Read from the hashes, not counted from the rows: an edited trade keeps the
+ * hash of what was first entered, and a deleted one still holds its own.
  */
 async function manualSequence(userId: string, input: ManualTradeParsed): Promise<number> {
-  const probe = buildManualTrade(input, 0)
-  const [row] = await db
-    .select({ n: sql<number>`count(*)::int` })
+  const rows = await db
+    .select({ hash: trades.sourceRowHash })
     .from(trades)
-    .where(
-      and(
-        eq(trades.userId, userId),
-        eq(trades.origin, 'MANUAL'),
-        eq(trades.tradeDate, probe.tradeDate),
-        eq(trades.instrumentId, instrumentId(probe.symbol)),
-        eq(trades.accountType, probe.accountType),
-        eq(trades.side, probe.side),
-        eq(trades.quantity, probe.quantity.toFixed()),
-        eq(trades.unitPrice, probe.unitPrice.toFixed()),
-      ),
-    )
-  return row?.n ?? 0
+    .where(and(eq(trades.userId, userId), eq(trades.origin, 'MANUAL')))
+  const taken = new Set(rows.map((row) => row.hash))
+  let seq = 0
+  while (taken.has(buildManualTrade(input, seq).sourceRowHash)) seq++
+  return seq
 }
 
 export async function createManualTrade(
   userId: string,
   input: ManualTradeParsed,
 ): Promise<TradeRecord> {
-  const seq = await manualSequence(userId, input)
-  const trade = buildManualTrade(input, seq)
-  await upsertInstrument(trade)
+  const trade = buildManualTrade(input, await manualSequence(userId, input))
+  await upsertInstrument(trade, Boolean(input.name?.trim()))
 
   const [row] = await db
     .insert(trades)
@@ -143,8 +139,11 @@ export async function updateTrade(
   const existing = await getTrade(userId, tradeId)
   if (!existing) throw new Error(`trade ${tradeId} not found`)
 
-  const updated = applyTradeEdit(existing.trade, input)
-  await upsertInstrument(updated)
+  const edited = applyTradeEdit(existing.trade, input)
+  // The form sends the old name whatever the symbol becomes, and a corrected
+  // symbol is a different company's.
+  const updated = edited.symbol === existing.trade.symbol ? edited : { ...edited, name: edited.symbol }
+  await upsertInstrument(updated, false)
 
   const row = toTradeRow({
     userId,

@@ -45,6 +45,7 @@ import {
 } from '~/lib/playbook/position'
 import { kindsUsed, rankingsByKind, setupStats, type RankBy, type Ranking, type SetupStats } from '~/lib/playbook/stats'
 import {
+  legsOf,
   holdingStreaks,
   isOpen,
   linkCandidates,
@@ -716,6 +717,8 @@ export interface StreakCandidate {
   entryPrice: string
   /** Bought over the streak, before any partial exit. */
   shares: string
+  /** Bought on its first day: what the risk is rated on where there is no live plan. */
+  firstLegShares: string
   lotSize: number
   /** From an archived plan that covered this streak. */
   prefill: { supportLevel: string; stopMultiple: string; targetMultiple: string; target1Override: string | null } | null
@@ -778,6 +781,7 @@ export async function openOptions(userId: string): Promise<OpenOptions> {
       closeDate: streak.closeDate,
       entryPrice: streak.entryPrice.toFixed(2),
       shares: streak.sharesBought.toFixed(),
+      firstLegShares: (legsOf(streak).find((leg) => leg.side === 'ENTRY')?.quantity ?? streak.sharesBought).toFixed(),
       lotSize: lotSizeFor(trade.assetClass),
       prefill: plan
         ? {

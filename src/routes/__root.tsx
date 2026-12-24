@@ -23,6 +23,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
    * render the server's value. How it is read: `savedPageTime`.
    */
   loader: () => ({ renderedAt: Date.now() }),
+  // Every page holds holdings, and the browser's own cache cannot be wiped on
+  // sign-out: Back would bring them up again.
+  headers: () => ({ 'cache-control': 'private, no-store' }),
   head: ({ loaderData }) => ({
     meta: [
       { charSet: 'utf-8' },

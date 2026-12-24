@@ -73,7 +73,7 @@ export function ErrorPage({ error }: { error: unknown }) {
     <FallbackPage
       title="Something went wrong"
       message={(error instanceof Error && error.message) || 'An unexpected error occurred.'}
-      onRetry={networkFailure ? reloadScreen : undefined}
+      onRetry={reloadScreen}
     />
   )
 }

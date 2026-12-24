@@ -14,7 +14,7 @@ import { Link, useRouterState } from '@tanstack/react-router'
 import { useState } from 'react'
 import { NAV_ICONS, type NavRoute } from './icons/NavIcons'
 import styles from './SidebarNav.module.scss'
-import { clearSavedCopies } from '~/components/offline/offlineStore'
+import { clearSavedCopies, noteSignedOut } from '~/components/offline/offlineStore'
 import { useAccountFilter } from '~/components/ui/AccountSwitch'
 import { useRememberedMarketParam } from '~/components/ui/rememberedMarket'
 import { Spinner } from '~/components/ui/Spinner'
@@ -96,6 +96,7 @@ export function SidebarNav({
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   // Never reset: every path out of sign-out ends in a full-page redirect.
   const [signingOut, setSigningOut] = useState(false)
+  const [signOutFailed, setSignOutFailed] = useState(false)
 
   return (
     /*
@@ -160,6 +161,11 @@ export function SidebarNav({
             <span className={styles.userEmail}>{user.email}</span>
           </div>
         )}
+        {signOutFailed ? (
+          <p className={styles.signOutFailed} role="alert">
+            Still signed in: the server could not be reached. Try again with a connection.
+          </p>
+        ) : null}
         <RailLabel label={`Sign out — ${user.name}`} collapsed={collapsed}>
           <button
             type="button"
@@ -168,17 +174,25 @@ export function SidebarNav({
             aria-busy={signingOut || undefined}
             onClick={() => {
               setSigningOut(true)
+              setSignOutFailed(false)
               /*
                * The saved figures go first, and are not held up by sign-out:
-               * with no network `signOut` rejects, and the device must still be
-               * left clean. The redirect follows whatever the server said.
+               * with no network it fails, and the device must still be left
+               * clean. But only the server can end the session — its cookie is
+               * out of this page's reach — so a failure is said, not hidden
+               * behind a sign-in page that would let the next visitor in.
                */
               void clearSavedCopies()
                 .catch(() => undefined)
                 .then(() => signOut())
-                .catch(() => undefined)
-                .finally(() => {
-                  window.location.href = '/signin'
+                .then(({ error }) => {
+                  if (error) throw new Error(error.message)
+                  noteSignedOut()
+                  window.location.replace('/signin')
+                })
+                .catch(() => {
+                  setSigningOut(false)
+                  setSignOutFailed(true)
                 })
             }}
           >

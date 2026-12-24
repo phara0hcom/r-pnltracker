@@ -26,6 +26,7 @@ import { longDate, weekdayDayMonth } from './dayText'
 import { MOOD_LABELS, MOTIVATION_LABELS } from './MoodFace'
 import styles from './NoteDialog.module.scss'
 import { ScoreGroup } from './ScoreGroup'
+import { TradeDraftsContext, type TradeDrafts } from './tradeDrafts'
 import { isOpening, judgedBy, TRADE_COLUMNS, TradeCard, TradeTableRows, unitPrice } from './TradeJournalRow'
 import { ACCOUNT_LABEL, tone, yen, yenSigned } from '~/components/format'
 import { CloseIcon } from '~/components/icons/CloseIcon'
@@ -129,12 +130,15 @@ const toneClass = (value: string | null | undefined) => {
 
 export function NoteDialog({
   day,
+  unsaved,
   scope,
   onClose,
   onSave,
   onDelete,
 }: {
   day: CalendarDay
+  /** What was typed for this day when saving it failed. */
+  unsaved: NotePayload | null
   /** The account filter the day is shown under. */
   scope: AccountFilter
   onClose: () => void
@@ -144,11 +148,11 @@ export function NoteDialog({
   useDialogHistory(true, onClose)
   const isMobile = useIsMobile()
 
-  const [title, setTitle] = useState(day.note?.title ?? '')
-  const [body, setBody] = useState(day.note?.body ?? '')
-  const [mood, setMood] = useState<number | null>(day.note?.mood ?? null)
-  const [motivation, setMotivation] = useState<number | null>(day.note?.motivation ?? null)
-  const [tags, setTags] = useState<string[]>(day.note?.tags ?? [])
+  const [title, setTitle] = useState((unsaved ?? day.note)?.title ?? '')
+  const [body, setBody] = useState((unsaved ?? day.note)?.body ?? '')
+  const [mood, setMood] = useState<number | null>((unsaved ?? day.note)?.mood ?? null)
+  const [motivation, setMotivation] = useState<number | null>((unsaved ?? day.note)?.motivation ?? null)
+  const [tags, setTags] = useState<string[]>((unsaved ?? day.note)?.tags ?? [])
   const [tagDraft, setTagDraft] = useState('')
 
   /** The order being edited, or null when the list is showing normally. */
@@ -169,15 +173,26 @@ export function NoteDialog({
     },
   })
 
+  /** Trade notes still being edited below, saved along with the day. */
+  const [drafts] = useState<TradeDrafts>(() => new Map())
+  const saveTradeDrafts = () => {
+    for (const save of [...drafts.values()]) save()
+  }
+
   const submit = () => {
-    onSave({
+    saveTradeDrafts()
+    const note: NotePayload = {
       date: day.date,
       title: title.trim() || undefined,
       body: body.trim() || undefined,
       mood,
       motivation,
       tags: withDraft(tags, tagDraft),
-    })
+    }
+    // Nothing written is no entry, not a blank one that counts as journalled.
+    if (note.title || note.body || mood != null || motivation != null || note.tags?.length) onSave(note)
+    else if (day.note) onDelete(day.date)
+    else onClose()
   }
 
   const accounts = [...new Set(day.trades.map((trade) => trade.accountType))]
@@ -213,6 +228,8 @@ export function NoteDialog({
               type="button"
               className={styles.orderButton}
               onClick={() => {
+                // The rows, and any note being typed in them, give way to the list.
+                saveTradeDrafts()
                 setOrdering(startingOrder(day))
               }}
             >
@@ -354,6 +371,7 @@ export function NoteDialog({
             onChange={(event) => {
               setTitle(event.target.value)
             }}
+            maxLength={200}
             placeholder="One line on the day"
           />
         </label>
@@ -366,6 +384,7 @@ export function NoteDialog({
             onChange={(event) => {
               setBody(event.target.value)
             }}
+            maxLength={10_000}
             placeholder="What did you do, and why? What would you repeat or avoid?"
           />
         </label>
@@ -471,7 +490,12 @@ export function NoteDialog({
                 )}
               </>
             ) : null}
-            {trades}
+            {unsaved ? (
+              <p className={styles.unsaved} role="alert">
+                This entry could not be saved. It is as you left it — try again.
+              </p>
+            ) : null}
+            <TradeDraftsContext.Provider value={drafts}>{trades}</TradeDraftsContext.Provider>
             {journal}
           </div>
 

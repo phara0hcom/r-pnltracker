@@ -79,6 +79,8 @@ function TradesScreen() {
   const { data: ledger } = useQuery({
     queryKey: ['cash-ledger'],
     queryFn: () => listCashLedger(),
+    // Only the export needs it, and stays disabled without it.
+    throwOnError: false,
   })
 
   // Stable identities: `TradesTable` memoises its body against these, so a
@@ -301,11 +303,10 @@ function TradesScreen() {
 
       {isPending ? (
         <p className={styles.empty}>Loading trades…</p>
-      ) : filtered.length === 0 ? (
-        <p className={styles.empty}>No trades match these filters.</p>
       ) : (
         <TradesTable
           rows={pageRows}
+          empty={rows.length === 0 ? 'No trades yet. Import them, or add one by hand.' : 'No trades match these filters.'}
           redundant={redundant}
           filters={isMobile ? filters : null}
           activeFilters={activeFilters}

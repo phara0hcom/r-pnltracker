@@ -12,6 +12,7 @@ import styles from './Dialog.module.scss'
 import { EXIT_SETTINGS_ANCHOR } from '~/components/exits/settingsAnchor'
 import { pct, priceText, ratio } from '~/components/format'
 import { FormField } from '~/components/trades/FormField'
+import { keepScope } from '~/lib/accountScope'
 import { cx } from '~/lib/cx'
 import { TRAILING_METHODS, type TrailingMethod } from '~/lib/exit/types'
 import type { ExtraTarget } from '~/lib/playbook/types'
@@ -198,7 +199,7 @@ export function FrameworkNote({
     <p className={styles.note}>
       Partial exit {partialExitFraction} · time stop {timeStopDays} sessions · trail {trailingAtrMultiple} × ATR — global
       settings that apply on the next read. Change them in{' '}
-      <Link to="/settings" hash={EXIT_SETTINGS_ANCHOR}>
+      <Link to="/settings" search={keepScope} hash={EXIT_SETTINGS_ANCHOR}>
         Settings
       </Link>
       .
@@ -256,9 +257,12 @@ export function PlanPreview({
     enabled: form.supportLevel.trim() !== '',
     placeholderData: keepPreviousData,
     gcTime: 0,
+    // A preview that fails must not take the half-filled form down with it.
+    throwOnError: false,
   })
 
   if (form.supportLevel.trim() === '') return <p className={styles.note}>Set a support level to see the stop and risk.</p>
+  if (preview.isError) return <p className={styles.note}>The preview could not be loaded.</p>
   const answer = preview.data
   if (!answer) return null
   if (!answer.ok) return <p className={styles.note}>{answer.message}</p>

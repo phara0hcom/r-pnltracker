@@ -15,10 +15,11 @@ import './instrument.client'
 import { StartClient } from '@tanstack/react-start/client'
 import { StrictMode, startTransition } from 'react'
 import { hydrateRoot } from 'react-dom/client'
-import { registerServiceWorker, startOfflineListener } from '~/components/offline/offlineStore'
+import { guardRestoredPages, registerServiceWorker, startOfflineListener } from '~/components/offline/offlineStore'
 
 // Before hydration — see `startOfflineListener`.
 startOfflineListener()
+guardRestoredPages()
 
 startTransition(() => {
   hydrateRoot(

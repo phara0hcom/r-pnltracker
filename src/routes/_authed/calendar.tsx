@@ -26,6 +26,7 @@ import { useToday } from '~/components/ui/useToday'
 import { accountScopeSchema } from '~/lib/accountScope'
 import { withNote } from '~/lib/calendarPatch'
 import { cx } from '~/lib/cx'
+import { todayFor } from '~/lib/exit/calendar'
 import { thisMonthLocal } from '~/lib/localDate'
 import { shiftMonth } from '~/lib/monthGrid'
 import { reportError } from '~/lib/observability/report'
@@ -41,8 +42,10 @@ export const Route = createFileRoute('/_authed/calendar')({
     // lands on the old month whenever the sidebar link omits the param.
     month: z
       .string()
-      .regex(/^\d{4}-\d{2}$/)
-      .catch(() => thisMonthLocal()),
+      .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+      // The server answers a first visit, and its clock is UTC: on the 1st it is
+      // still last month there until 09:00 in Japan.
+      .catch(() => (typeof window === 'undefined' ? todayFor('JP').slice(0, 7) : thisMonthLocal())),
   }).extend(accountScopeSchema.shape),
   component: Calendar,
 })
@@ -134,6 +137,8 @@ function Calendar() {
   // The date, not a copy of the day: the dialog must re-render from the query,
   // or saving a day's order leaves it showing the grouping and total from before.
   const [openDate, setOpenDate] = useState<string | null>(null)
+  /** An entry whose save failed, for the dialog to reopen with. */
+  const [unsaved, setUnsaved] = useState<NotePayload | null>(null)
   const isMobile = useIsMobile()
 
   const today = useToday()
@@ -166,6 +171,9 @@ function Calendar() {
 
   const save = useMutation({
     mutationFn: saveNote,
+    onSuccess: () => {
+      setUnsaved(null)
+    },
     onMutate: async ({ data }: { data: NotePayload }) => {
       // An in-flight refetch would otherwise land after this and overwrite it
       // with the pre-edit month.
@@ -184,6 +192,8 @@ function Calendar() {
     onError: (error, variables, context) => {
       reportError(error, { mutation: 'saveNote' })
       patchDay(variables.data.date, context?.previous ?? null)
+      setUnsaved(variables.data)
+      setOpenDate(variables.data.date)
     },
     // Only the calendar reads journal entries. Invalidating everything refetched
     // positions, prices and tax for an edit that cannot move any of them.
@@ -225,7 +235,7 @@ function Calendar() {
 
   const summary = calendar?.summary
   const total = calendar?.markets?.totalJpy ?? null
-  const failed = save.isError || del.isError
+  const failed = save.isError ? 'save' : del.isError ? 'delete' : null
 
   const nav = (
     <MonthNav
@@ -308,7 +318,9 @@ function Calendar() {
 
       {failed ? (
         <p className={styles.error} role="alert">
-          Could not save that journal entry — the day has been put back as it was. Please try again.
+          {failed === 'save'
+            ? 'Could not save that journal entry. Open the day again to find what you wrote.'
+            : 'Could not delete that journal entry — it has been put back. Please try again.'}
         </p>
       ) : null}
 
@@ -373,10 +385,14 @@ function Calendar() {
 
       {openDay ? (
         <NoteDialog
+          // A new form for each failed save, so it starts from what was typed.
+          key={`${openDay.date}-${unsaved ? String(save.submittedAt) : ''}`}
           day={openDay}
+          unsaved={unsaved?.date === openDay.date ? unsaved : null}
           scope={account}
           onClose={() => {
             setOpenDate(null)
+            setUnsaved(null)
           }}
           onSave={(note) => {
             save.mutate({ data: note })

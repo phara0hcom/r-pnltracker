@@ -109,9 +109,14 @@ export function computeStats(
   events: RealizedEvent[],
   filter: StatsFilter = {},
 ): TradingStats {
-  // Chronological order matters for streaks and the equity curve.
-  const closes = applyFilter(events, filter).sort((left, right) =>
-    left.tradeDate < right.tradeDate ? -1 : left.tradeDate > right.tradeDate ? 1 : 0,
+  // Chronological order matters for streaks. Within a day it is known only where
+  // the owner set it; elsewhere the row's hash decides — arbitrary, but the same
+  // every time, where storage order changed with any edit to a trade.
+  const closes = applyFilter(events, filter).sort(
+    (left, right) =>
+      left.tradeDate.localeCompare(right.tradeDate) ||
+      (left.trade.daySequence ?? 0) - (right.trade.daySequence ?? 0) ||
+      left.trade.sourceRowHash.localeCompare(right.trade.sourceRowHash),
   )
 
   const wins = closes.filter((close) => close.realizedJpy.gt(0))
@@ -125,10 +130,12 @@ export function computeStats(
   const avgWin = wins.length ? grossProfit.div(wins.length) : null
   const avgLoss = losses.length ? grossLoss.div(losses.length) : null
 
+  // One point a day, at its end. Stepping through a day's closes one by one made
+  // the drawdown depend on their order, which no export gives.
   let cumulative = ZERO
-  const equityCurve = closes.map((close) => {
-    cumulative = cumulative.add(close.realizedJpy)
-    return { date: close.tradeDate, value: cumulative }
+  const equityCurve = [...dailyPnl(closes)].map(([date, realized]) => {
+    cumulative = cumulative.add(realized)
+    return { date, value: cumulative }
   })
 
   const { max: maxDrawdown, pct: maxDrawdownPct } = drawdown(

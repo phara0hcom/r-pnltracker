@@ -32,6 +32,7 @@ import {
   type NormalizedTrade,
   type TradeSide,
 } from '~/lib/domain/types'
+import { todayFor } from '~/lib/exit/calendar'
 import { orderContradictsTimes } from '~/lib/import/executionTime'
 import { todayLocal } from '~/lib/localDate'
 import { positionsInput } from '~/lib/marketScope'
@@ -39,6 +40,7 @@ import { monthWeeks } from '~/lib/monthGrid'
 import { daysUntilYearEnd } from '~/lib/nisa/daysLeft'
 import {
   ANNUAL_GROWTH_LIMIT,
+  ANNUAL_TOTAL_LIMIT,
   ANNUAL_TSUMITATE_LIMIT,
   buildNisaReport,
   legacyNisaBookValue,
@@ -60,16 +62,17 @@ import { valuePosition, type PositionValue } from '~/lib/pnl/positionValue'
 import { usdResult, type UsdResult } from '~/lib/pnl/usdResult'
 import { quotedPrice } from '~/lib/prices/quoteUnit'
 import { bySymbol, computeStats, dailyPnl } from '~/lib/stats/stats'
+import { yenOf } from '~/lib/tax/dividends'
 import { findReinvestment } from '~/lib/tax/reinvestment'
-import { buildYearOverYear, type TaxYearBasis } from '~/lib/tax/report'
+import { buildYearOverYear, CARRYFORWARD_YEARS, type TaxYearBasis } from '~/lib/tax/report'
 
 /** This user's hand-entered prices, keyed by instrument id. */
 async function overridesFor(userId: string) {
   const rows = await db
-    .select({ instrumentId: priceOverrides.instrumentId, price: priceOverrides.price })
+    .select({ instrumentId: priceOverrides.instrumentId, price: priceOverrides.price, setAt: priceOverrides.setAt })
     .from(priceOverrides)
     .where(eq(priceOverrides.userId, userId))
-  return new Map(rows.map((row) => [row.instrumentId, row.price]))
+  return new Map(rows.map((row) => [row.instrumentId, row]))
 }
 
 /** Attributed dividends, read back from storage rather than re-derived. */
@@ -161,7 +164,7 @@ export const getPositions = createServerFn({ method: 'GET' })
         const cached = priceBySymbol.get(position.symbol)
         const override = overrides.get(instrumentId(position.symbol)) ?? null
         // A manual override always wins over a fetched quote.
-        const currentPrice = override ?? cached?.price ?? null
+        const currentPrice = override?.price ?? cached?.price ?? null
         const isUsd = position.assetClass === 'US_EQUITY'
 
         return {
@@ -176,7 +179,8 @@ export const getPositions = createServerFn({ method: 'GET' })
           avgFxRate: position.avgFxRate.toFixed(2),
           currency: isUsd ? ('USD' as const) : ('JPY' as const),
           currentPrice,
-          priceAsOf: cached?.asOf.toISOString() ?? null,
+          // Of the price shown: a typed one is as old as the typing, not the quote it hides.
+          priceAsOf: (override?.setAt ?? cached?.asOf)?.toISOString() ?? null,
           priceSource: override ? 'MANUAL' : (cached?.source ?? null),
           avgPriceQuoted: quoted(isUsd ? position.avgPriceNative : avgCost, position.assetClass),
           priceQuoted: currentPrice == null ? null : quoted(new Decimal(currentPrice), position.assetClass),
@@ -215,6 +219,8 @@ export interface NisaScreenData {
   legacyBookValue: string
   /** Days from today to 31 December — the current year's annual frames expire then. */
   daysLeftInYear: number
+  /** Left in both of this year's frames, one with no buys yet counted whole. */
+  yearRemaining: string
   annual: {
     year: number
     frame: 'NISA_GROWTH' | 'NISA_TSUMITATE'
@@ -231,7 +237,9 @@ export const getNisa = createServerFn({ method: 'GET' })
   .middleware([authed])
   .handler(async ({ context }): Promise<NisaScreenData> => {
     const { trades: list, engine } = await engineFor(context.userId)
-    const year = new Date().getFullYear()
+    // The day in Japan: the server's UTC clock is a day behind it until 09:00.
+    const today = todayFor('JP')
+    const year = Number(today.slice(0, 4))
     const report = buildNisaReport(list, engine.realized, year)
 
     return {
@@ -247,7 +255,11 @@ export const getNisa = createServerFn({ method: 'GET' })
       pendingRestoration: report.lifetime.pendingRestoration.toFixed(0),
       restorationDate: report.lifetime.restorationDate,
       legacyBookValue: legacyNisaBookValue(engine.positions).toFixed(0),
-      daysLeftInYear: daysUntilYearEnd(todayLocal()),
+      daysLeftInYear: daysUntilYearEnd(today),
+      yearRemaining: report.annual
+        .filter((frame) => frame.year === year)
+        .reduce((left, frame) => left.sub(frame.limit).add(frame.remaining), ANNUAL_TOTAL_LIMIT)
+        .toFixed(0),
       annual: report.annual.map((frame) => ({
         year: frame.year,
         frame: frame.frame,
@@ -299,14 +311,23 @@ export interface TaxScreenData {
     nisaGains: string
     netAfterTax: string
   }
+  /**
+   * The most recent losing year still inside its three-year 繰越控除, or null.
+   * Whether later gains have already absorbed it is not tracked — the screen
+   * says it applies only if a return is filed.
+   */
+  carryforward: { year: number; loss: string } | null
   cumulative: { year: number; value: string }[]
   dividends: {
     payDate: string
     kind: string
     accountType: string
+    currency: 'JPY' | 'USD'
     grossAmount: string
     tax: string
     netAmount: string
+    /** The same three in yen; null for a dollar payout with no rate yet. */
+    yen: { gross: string; tax: string; net: string } | null
     isTaxable: boolean
     confident: boolean
   }[]
@@ -320,6 +341,10 @@ export const getTax = createServerFn({ method: 'GET' })
     const { engine } = await engineFor(context.userId)
     const divs = await dividendsFor(context.userId)
     const yoy = buildYearOverYear(engine.realized, divs, basis)
+    const latest = yoy.years.at(-1)?.year ?? 0
+    const losing = yoy.years.findLast(
+      (summary) => summary.carryforwardLoss.gt(0) && latest - summary.year <= CARRYFORWARD_YEARS,
+    )
 
     return {
       basis,
@@ -349,20 +374,31 @@ export const getTax = createServerFn({ method: 'GET' })
         nisaGains: yoy.totals.nisaGains.toFixed(0),
         netAfterTax: yoy.totals.netAfterTax.toFixed(0),
       },
+      carryforward: losing ? { year: losing.year, loss: losing.carryforwardLoss.toFixed(0) } : null,
       cumulative: yoy.cumulativeNetAfterTax.map((point) => ({
         year: point.year,
         value: point.value.toFixed(0),
       })),
-      dividends: divs.map((payout) => ({
+      // Newest first, as on Dividends; storage order means nothing.
+      dividends: [...divs].sort((left, right) => right.payDate.localeCompare(left.payDate)).map((payout) => {
+        const inYen = yenOf(payout)
+        return {
         payDate: payout.payDate,
         kind: payout.kind,
         accountType: payout.accountType,
-        grossAmount: payout.grossAmount.toFixed(0),
-        tax: payout.incomeTax.add(payout.localTax).toFixed(0),
-        netAmount: payout.netAmount.toFixed(0),
+        currency: payout.currency,
+        grossAmount: payout.grossAmount.toFixed(payout.currency === 'USD' ? 2 : 0),
+        tax: payout.incomeTax.add(payout.localTax).toFixed(payout.currency === 'USD' ? 2 : 0),
+        netAmount: payout.netAmount.toFixed(payout.currency === 'USD' ? 2 : 0),
+        yen: inYen && {
+          gross: inYen.gross.toFixed(0),
+          tax: inYen.incomeTax.add(inYen.localTax).toFixed(0),
+          net: inYen.net.toFixed(0),
+        },
         isTaxable: payout.isTaxable,
         confident: payout.attributionConfident,
-      })),
+        }
+      }),
     }
   })
 
@@ -376,10 +412,16 @@ export interface DividendRow {
   accountType: string
   /** DIVIDEND = equity 配当金; DISTRIBUTION = fund 分配金. */
   kind: string
+  /** What the four amounts below are in. */
+  currency: 'JPY' | 'USD'
   grossAmount: string
   incomeTax: string
   localTax: string
   netAmount: string
+  /** The same four in yen, which totals add; null for a dollar payout with no rate yet. */
+  yen: { gross: string; incomeTax: string; localTax: string; net: string } | null
+  /** The TTB a dollar payout was converted at. */
+  fxRate: string | null
   isTaxable: boolean
   /**
    * False when the paying account had to be inferred — the statement's cash
@@ -405,13 +447,17 @@ export interface DividendScreenData {
     /** Received into NISA — no withholding, and none is ever owed. */
     taxFreeGross: string
     taxableGross: string
+    /** Payments the yen figures above add up. */
     count: number
+    /** Net of dollar payments still without a rate, so not in the figures above. */
+    unconvertedUsd: string | null
   }
   byYear: { year: number; gross: string; tax: string; net: string; count: number }[]
   bySymbol: {
     symbol: string
     name: string
     assetClass: AssetClass
+    currency: 'JPY' | 'USD'
     gross: string
     net: string
     count: number
@@ -429,9 +475,6 @@ export interface DividendScreenData {
    */
   usHoldings: {
     tickerCount: number
-    longestHoldDays: number
-    /** Tickers whose longest continuous hold stayed under a month. */
-    shortHoldCount: number
     /** Tickers held long enough to plausibly span a quarterly record date. */
     quarterSpanning: { symbol: string; days: number }[]
   }
@@ -456,13 +499,15 @@ export const getDividends = createServerFn({ method: 'GET' })
     const rows = allRows.filter((row) => matchesAccountFilter(row.d.accountType, data.account))
 
     const out: DividendRow[] = rows.map(({ d: payout, instrument }) => {
-      const netAmount = ZERO.add(payout.netAmount).toFixed(0)
+      const places = payout.currency === 'USD' ? 2 : 0
+      const inYen = yenOf(fromDividendRow(payout))
+      const netAmount = ZERO.add(payout.netAmount).toFixed(places)
       const symbol = instrument?.symbol ?? ''
       // Matched against *every* trade, deliberately not `scopedTrades`: Rakuten
       // can file the 再投資 under a different account than the payment, and
       // scoping the search drops one half of a real pair.
       const reinvested =
-        payout.kind === 'DISTRIBUTION'
+        payout.kind === 'DISTRIBUTION' && payout.currency === 'JPY'
           ? findReinvestment(unfilteredTrades, symbol, payout.payDate, netAmount)
           : null
 
@@ -473,10 +518,18 @@ export const getDividends = createServerFn({ method: 'GET' })
         assetClass: instrument?.assetClass ?? 'JP_EQUITY',
         accountType: payout.accountType,
         kind: payout.kind,
-        grossAmount: ZERO.add(payout.grossAmount).toFixed(0),
-        incomeTax: ZERO.add(payout.incomeTax).toFixed(0),
-        localTax: ZERO.add(payout.localTax).toFixed(0),
+        currency: payout.currency,
+        grossAmount: ZERO.add(payout.grossAmount).toFixed(places),
+        incomeTax: ZERO.add(payout.incomeTax).toFixed(places),
+        localTax: ZERO.add(payout.localTax).toFixed(places),
         netAmount,
+        yen: inYen && {
+          gross: inYen.gross.toFixed(0),
+          incomeTax: inYen.incomeTax.toFixed(0),
+          localTax: inYen.localTax.toFixed(0),
+          net: inYen.net.toFixed(0),
+        },
+        fxRate: payout.fxRate == null ? null : ZERO.add(payout.fxRate).toFixed(2),
         isTaxable: payout.isTaxable,
         confident: payout.attributionConfident,
         reinvestedJpy: reinvested ? reinvested.netAmountJpy.toFixed(0) : null,
@@ -492,10 +545,14 @@ export const getDividends = createServerFn({ method: 'GET' })
     const sumRows = (rows: DividendRow[], pick: (row: DividendRow) => string) =>
       rows.reduce((running, row) => running.add(pick(row)), ZERO)
 
+    // Totals are yen. A dollar payment with no rate yet stays out of them.
+    const inYen = out.filter((row) => row.yen !== null)
+    const unconverted = out.filter((row) => row.yen === null)
+
     /** Groups rows in place; the push form avoids rebuilding the array per row. */
-    const groupBy = <K,>(keyOf: (row: DividendRow) => K) => {
+    const groupBy = <K,>(from: DividendRow[], keyOf: (row: DividendRow) => K) => {
       const groups = new Map<K, DividendRow[]>()
-      for (const row of out) {
+      for (const row of from) {
         const key = keyOf(row)
         const existing = groups.get(key)
         if (existing) existing.push(row)
@@ -504,54 +561,65 @@ export const getDividends = createServerFn({ method: 'GET' })
       return groups
     }
 
-    const byYear = groupBy((row) => Number(row.payDate.slice(0, 4)))
-    const bySymbolKey = groupBy((row) => row.symbol)
+    const byYear = groupBy(inYen, (row) => Number(row.payDate.slice(0, 4)))
+    const bySymbolKey = groupBy(out, (row) => `${row.symbol}\0${row.yen ? 'JPY' : 'USD'}`)
 
     return {
       rows: out,
       totals: {
-        gross: sumRows(out, (row) => row.grossAmount).toFixed(0),
-        tax: sumRows(out, (row) => row.incomeTax)
-          .add(sumRows(out, (row) => row.localTax))
+        gross: sumRows(inYen, (row) => row.yen?.gross ?? '0').toFixed(0),
+        tax: sumRows(inYen, (row) => row.yen?.incomeTax ?? '0')
+          .add(sumRows(inYen, (row) => row.yen?.localTax ?? '0'))
           .toFixed(0),
-        net: sumRows(out, (row) => row.netAmount).toFixed(0),
+        net: sumRows(inYen, (row) => row.yen?.net ?? '0').toFixed(0),
         taxFreeGross: sumRows(
-          out.filter((row) => !row.isTaxable),
-          (row) => row.grossAmount,
+          inYen.filter((row) => !row.isTaxable),
+          (row) => row.yen?.gross ?? '0',
         ).toFixed(0),
         taxableGross: sumRows(
-          out.filter((row) => row.isTaxable),
-          (row) => row.grossAmount,
+          inYen.filter((row) => row.isTaxable),
+          (row) => row.yen?.gross ?? '0',
         ).toFixed(0),
-        count: out.length,
+        count: inYen.length,
+        unconvertedUsd: unconverted.length ? sumRows(unconverted, (row) => row.netAmount).toFixed(2) : null,
       },
       byYear: [...byYear.entries()]
         // Newest year first, matching the row order above.
         .sort(([left], [right]) => right - left)
         .map(([year, rows]) => ({
           year,
-          gross: sumRows(rows, (row) => row.grossAmount).toFixed(0),
-          tax: sumRows(rows, (row) => row.incomeTax)
-            .add(sumRows(rows, (row) => row.localTax))
+          gross: sumRows(rows, (row) => row.yen?.gross ?? '0').toFixed(0),
+          tax: sumRows(rows, (row) => row.yen?.incomeTax ?? '0')
+            .add(sumRows(rows, (row) => row.yen?.localTax ?? '0'))
             .toFixed(0),
-          net: sumRows(rows, (row) => row.netAmount).toFixed(0),
+          net: sumRows(rows, (row) => row.yen?.net ?? '0').toFixed(0),
           count: rows.length,
         })),
       bySymbol: [...bySymbolKey.values()]
         .map((rows) => {
           const first = rows[0]!
+          const converted = first.yen !== null
+          const places = converted ? 0 : 2
           return {
             symbol: first.symbol,
             name: first.name,
             assetClass: first.assetClass,
-            gross: sumRows(rows, (row) => row.grossAmount).toFixed(0),
-            net: sumRows(rows, (row) => row.netAmount).toFixed(0),
+            currency: converted ? ('JPY' as const) : ('USD' as const),
+            gross: sumRows(rows, (row) => row.yen?.gross ?? row.grossAmount).toFixed(places),
+            net: sumRows(rows, (row) => row.yen?.net ?? row.netAmount).toFixed(places),
             count: rows.length,
             // Rows are already newest-first, so the first is the latest payment.
             lastPaid: first.payDate,
           }
         })
-        .sort((left, right) => Number(right.gross) - Number(left.gross)),
+        // Unconverted payers after the yen ones: the two are not comparable by size.
+        .sort((left, right) =>
+          left.currency === right.currency
+            ? Number(right.gross) - Number(left.gross)
+            : left.currency === 'JPY'
+              ? -1
+              : 1,
+        ),
       hasInferred: out.some((row) => !row.confident),
       usHoldings: (() => {
         const longestBySymbol = longestHoldBySymbol(
@@ -563,12 +631,9 @@ export const getDividends = createServerFn({ method: 'GET' })
           ),
         )
         const entries = [...longestBySymbol.entries()]
-        const A_MONTH = 31
         const A_QUARTER = 90
         return {
           tickerCount: entries.length,
-          longestHoldDays: Math.max(0, ...entries.map(([, days]) => days)),
-          shortHoldCount: entries.filter(([, days]) => days < A_MONTH).length,
           quarterSpanning: entries
             .filter(([, days]) => days >= A_QUARTER)
             .map(([symbol, days]) => ({ symbol, days }))
@@ -981,7 +1046,8 @@ export const getCalendar = createServerFn({ method: 'GET' })
     // sum of the figures the dialog lists above it.
     const cashOf = (list: readonly CalendarTrade[], opening: boolean) =>
       list
-        .filter((trade) => OPENING_SIDES.includes(trade.side) === opening)
+        // A 再投資 buys units with a distribution: no cash leaves the account.
+        .filter((trade) => trade.side !== 'REINVEST' && OPENING_SIDES.includes(trade.side) === opening)
         .reduce((sum, trade) => sum.add(trade.amountJpy), ZERO)
         .toFixed(0)
     const days: CalendarDay[] = []

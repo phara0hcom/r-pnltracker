@@ -1,12 +1,12 @@
 /**
  * The Trades filter bar.
  *
- * Every control except the search box writes straight to its URL search param.
- * The box is debounced through `useDebouncedSymbol` — see the comment there for
- * why it cannot be bound directly.
+ * The selects write straight to their URL search params. Anything typed — the
+ * search box and the two dates — is debounced through `useDebouncedSymbol`; see
+ * the comment there for why it cannot be bound directly.
  */
 import styles from './TradeFilters.module.scss'
-import type { SymbolField } from './useDebouncedSymbol'
+import { useDebouncedSymbol, type SymbolField } from './useDebouncedSymbol'
 import { cx } from '~/lib/cx'
 import type { TradeSearch } from '~/lib/tradeSearch'
 
@@ -25,6 +25,13 @@ export function TradeFilters({
    */
   bare?: boolean
 }) {
+  const from = useDebouncedSymbol(search.from ?? '', (next) => {
+    onChange({ from: next || undefined })
+  })
+  const to = useDebouncedSymbol(search.to ?? '', (next) => {
+    onChange({ to: next || undefined })
+  })
+
   // The live text, not `search.symbol`: Clear filters has to appear as soon as
   // there is something to clear, not a quarter of a second later.
   const active =
@@ -69,10 +76,11 @@ export function TradeFilters({
         <input
           type="date"
           className={styles.input}
-          value={search.from ?? ''}
+          value={from.text}
           onChange={(event) => {
-            onChange({ from: event.target.value || undefined })
+            from.onType(event.target.value)
           }}
+          onBlur={from.flush}
         />
       </label>
 
@@ -81,10 +89,11 @@ export function TradeFilters({
         <input
           type="date"
           className={styles.input}
-          value={search.to ?? ''}
+          value={to.text}
           onChange={(event) => {
-            onChange({ to: event.target.value || undefined })
+            to.onType(event.target.value)
           }}
+          onBlur={to.flush}
         />
       </label>
 
@@ -159,6 +168,8 @@ export function TradeFilters({
           className={styles.clear}
           onClick={() => {
             symbol.clear()
+            from.clear()
+            to.clear()
             onChange({
               from: undefined,
               to: undefined,

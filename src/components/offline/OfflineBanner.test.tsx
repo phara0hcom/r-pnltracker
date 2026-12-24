@@ -13,16 +13,19 @@ type NavigateListener = (event: { fromLocation?: object; hrefChanged: boolean })
 
 const router = vi.hoisted(() => ({
   listener: undefined as NavigateListener | undefined,
+  resolved: undefined as NavigateListener | undefined,
   invalidate: vi.fn(() => Promise.resolve()),
 }))
 const queryClient = vi.hoisted(() => ({ invalidateQueries: vi.fn(() => Promise.resolve()) }))
 
 vi.mock('@tanstack/react-router', () => ({
   useRouter: () => ({
-    subscribe: (_event: string, listener: NavigateListener) => {
-      router.listener = listener
+    subscribe: (event: string, listener: NavigateListener) => {
+      if (event === 'onResolved') router.resolved = listener
+      else router.listener = listener
       return () => {
-        router.listener = undefined
+        if (event === 'onResolved') router.resolved = undefined
+        else router.listener = undefined
       }
     },
     invalidate: router.invalidate,
@@ -76,6 +79,21 @@ describe('OfflineBanner', () => {
     act(() => router.listener?.({ fromLocation: {}, hrefChanged: true }))
     expect(getOffline().savedAt).toBeNull()
     expect(banner()).toBe('')
+  })
+
+  it('keeps the age of a copy that was fetched for the next screen beforehand', () => {
+    render(<OfflineBanner />)
+    act(() => router.resolved?.({ hrefChanged: true }))
+    // A link is touched: its data is loaded from the device before the tap lands.
+    act(() => {
+      noteSavedCopy(SAVED_AT)
+    })
+    act(() => router.listener?.({ fromLocation: {}, hrefChanged: true }))
+    expect(getOffline().savedAt).toBe(SAVED_AT)
+
+    // The screen after that one was fetched for itself.
+    act(() => router.listener?.({ fromLocation: {}, hrefChanged: true }))
+    expect(getOffline().savedAt).toBeNull()
   })
 
   it('reloads the screen live when the network returns', () => {

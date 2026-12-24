@@ -3,9 +3,8 @@
  * change independently of it, and the two small steps around that every
  * call site needs.
  *
- * Shared by `server/exit.ts` (the screen), `server/playbookView.ts` (the
- * Playbook) and `server/exitNotifications.ts` (the webhook-triggered notifier)
- * so the rationale behind each field — why `sharesSold` rather than
+ * Shared by `server/exit.ts` (the screen) and `server/playbookView.ts` (the
+ * Playbook) so the rationale behind each field — why `sharesSold` rather than
  * `sharesRemaining < totalShares` says a partial was taken, why a later streak
  * entry date means the plan is superseded — is written once rather than
  * drifting between call sites. Only `import type` reaches `~/db/exit.service`,
@@ -140,8 +139,7 @@ export function holdingContext(
  *
  * A filed plan reads its own position: its streak once linked, its typed legs
  * while awaiting import (`planShares`). Otherwise a position opened from scratch
- * reads `POSITION_CLOSED` until its trades arrive, and the notifier pushes a
- * spurious change when they do. A plan with no position, or whose position has
+ * reads `POSITION_CLOSED` until its trades arrive. A plan with no position, or whose position has
  * lost its trades, reads the pool as plans always have.
  */
 export function holdingFacts(rule: ExitRuleRecord, context: HoldingContext): HoldingFacts {

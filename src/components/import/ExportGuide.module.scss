@@ -1,0 +1,60 @@
+@use '../../styles/mixins' as m;
+
+.guide {
+  margin-bottom: var(--space-5);
+}
+
+.summary {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+  cursor: pointer;
+
+  @include m.focus-ring;
+}
+
+.body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+
+  @include m.card;
+
+  code {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+}
+
+.block {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.steps,
+.rejected {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: var(--space-5);
+  color: var(--color-text-muted);
+}
+
+.steps {
+  list-style: decimal;
+}
+
+.rejected {
+  list-style: disc;
+}
+
+.note {
+  font-size: var(--text-xs);
+  color: var(--color-text-subtle);
+}

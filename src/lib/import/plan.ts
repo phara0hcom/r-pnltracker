@@ -16,7 +16,7 @@
  * The trade date is in that hash, and for US trades Rakuten changes it. An
  * export taken before settlement dates the fill by its *US* trading day; once
  * it settles, later exports date the same fill by the JST day it executed on,
- * one day later, and carry the settlement FX rate rather than the provisional
+ * the next day Tokyo is open, and carry the settlement FX rate rather than the provisional
  * one. Three fills were affected in production (CAG, BABA, SEDG, all 2026-09):
  * the hash no longer matched, so the sell was inserted a second time and the
  * engine warned `close with no open position` on the copy. Had the pool been
@@ -25,13 +25,18 @@
  *
  * So `planImport` makes a second pass. A row whose hash is unknown, but which
  * matches a stored row on everything the broker does *not* restate — symbol,
- * account, side, quantity, price and 受渡日 — and differs only by a day in the
- * trade date, is the same execution. Settlement is T+n business days from the
+ * account, side, quantity, price and 受渡日 — and whose trade date moved the way
+ * a restatement moves it, is the same execution. Settlement is T+n business days from the
  * trade date, so two genuinely distinct fills of one instrument cannot share a
  * 受渡日; equal 受渡日 with a different 約定日 is a restatement by construction.
  * The later date wins, being the one Rakuten settles on and reports on the
  * 年間取引報告書; an older export arriving afterwards is skipped rather than
  * allowed to revert the row.
+ *
+ * Usually that move is one day, but a Friday session is Saturday morning in
+ * Tokyo and is re-dated to the Monday, or later still past a holiday. Matching
+ * only a one-day move stored seven SOXL and SOXS fills of Friday 2026-11-27 a
+ * second time as 11-30, with the oversells and wrong P&L described above.
  *
  * ## Settlement
  *
@@ -64,6 +69,7 @@ import type {
   TradeSide,
 } from '../domain/types'
 import { decodeShiftJis } from './decode'
+import { isRestatement } from './restatedDate'
 import { detectFormat } from './tradeHistory'
 
 /**
@@ -151,6 +157,8 @@ export interface RestatedTrade {
   id: string
   previousTradeDate: string
   trade: NormalizedTrade
+  /** The stored row is a tombstone: it is re-dated so it still matches, and stays deleted. */
+  isDeleted: boolean
 }
 
 /** A stored row the file carries final figures for — updated in place. */
@@ -196,7 +204,9 @@ function executionKey(row: {
   )
 }
 
-const epochDays = (iso: string): number => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000)
+/** One fill under two dates, whichever export came first. */
+const isRestatedDate = (one: string, other: string): boolean =>
+  isRestatement(one, other) || isRestatement(other, one)
 
 /** One day's fills of one instrument on one side — what an export lists whole. */
 const dayKey = (row: { tradeDate: string; symbol: string; accountType: AccountType; side: TradeSide }) =>
@@ -275,11 +285,7 @@ export function planImport(
         settleDate: trade.settleDate,
       }),
     )
-    // Exactly one day, never zero: same trade date with a different hash is a
-    // further execution of a split order, which must be inserted, not merged.
-    const index =
-      bucket?.findIndex((row) => Math.abs(epochDays(trade.tradeDate) - epochDays(row.tradeDate)) === 1) ??
-      -1
+    const index = bucket?.findIndex((row) => isRestatedDate(trade.tradeDate, row.tradeDate)) ?? -1
     if (index < 0) {
       newTrades.push(trade)
       continue
@@ -293,7 +299,7 @@ export function planImport(
       duplicateTrades++
       continue
     }
-    restatedTrades.push({ id: row!.id, previousTradeDate: row!.tradeDate, trade })
+    restatedTrades.push({ id: row!.id, previousTradeDate: row!.tradeDate, trade, isDeleted: row!.isDeleted })
   }
 
   // Pass three, on whole days. Where the file states a day's fills as
@@ -352,7 +358,8 @@ export function describePlan(plan: ImportPlan): string {
     `${plan.newTrades.length} new trade${plan.newTrades.length === 1 ? '' : 's'}`,
   ]
   if (plan.newDividends.length) parts.push(`${plan.newDividends.length} new dividends`)
-  if (plan.restatedTrades.length) parts.push(`${plan.restatedTrades.length} restated by the broker`)
+  const restated = plan.restatedTrades.filter((row) => !row.isDeleted).length
+  if (restated) parts.push(`${restated} restated by the broker`)
   if (plan.settledTrades.length) parts.push(`${plan.settledTrades.length} now settled`)
   if (plan.supersededTrades.length)
     parts.push(`${plan.supersededTrades.length} intraday fills regrouped at settlement`)

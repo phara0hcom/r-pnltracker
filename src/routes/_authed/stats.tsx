@@ -237,7 +237,9 @@ function Stats() {
       />
     ) : null
 
-  const attribution = (
+  const attribution = d.fx.closes === 0 ? (
+    <Empty>No US shares sold in this view.</Empty>
+  ) : (
     <>
       <AttrBar label="Stock movement" value={d.fx.stockEffect} scale={attrScale} />
       <AttrBar label="Yen movement" value={d.fx.fxEffect} scale={attrScale} />
@@ -480,8 +482,8 @@ function Stats() {
 
   const journal = !hasJournal ? (
     <Empty>
-      No journal entries yet. Add notes with a mood and motivation score on the Calendar, and this
-      will show whether your results track how you felt.
+      No day here has both a close and a mood or motivation score. Score your trading days on the
+      Calendar, and this will show whether your results track how you felt.
     </Empty>
   ) : (
     <div className={styles.correlations}>

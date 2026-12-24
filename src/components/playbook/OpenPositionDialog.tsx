@@ -35,6 +35,7 @@ import { FormField } from '~/components/trades/FormField'
 import { PendingButton } from '~/components/ui/Spinner'
 import { useDialogHistory } from '~/components/ui/useDialogHistory'
 import { useToday } from '~/components/ui/useToday'
+import { keepScope } from '~/lib/accountScope'
 import { cx } from '~/lib/cx'
 import type { AccountType } from '~/lib/domain/types'
 import { EMPTY_TIME, resolveExecutedAt, type TimeInput } from '~/lib/import/executionTime'
@@ -220,7 +221,13 @@ export function OpenPositionDialog({
   }
   useDialogHistory(open, close)
   const today = useToday()
-  const options = useQuery({ queryKey: ['playbook', 'options'], queryFn: () => getOpenOptions(), enabled: open })
+  const options = useQuery({
+    queryKey: ['playbook', 'options'],
+    queryFn: () => getOpenOptions(),
+    enabled: open,
+    // Said here, where it can be tried again: the page behind is still good.
+    throwOnError: false,
+  })
 
   const [step, setStep] = useState(0)
   const [source, setSource] = useState<Source>('HOLDING')
@@ -276,7 +283,8 @@ export function OpenPositionDialog({
     setEntry({ date: candidate.entryDate, price: candidate.entryPrice, shares: candidate.shares })
     const prefill = candidate.prefill
     setPlan({
-      ...plan,
+      // From blank, or the last one looked at would leave its targets behind.
+      ...blankPlan(options.data),
       supportLevel: prefill?.supportLevel ?? '',
       stopMultiple: prefill?.stopMultiple ?? defaults?.stopMultiple ?? '',
       targetMultiple: prefill?.targetMultiple ?? defaults?.targetMultiple ?? '',
@@ -289,6 +297,8 @@ export function OpenPositionDialog({
   const changeSource = (next: Source) => {
     setSource(next)
     setAnchor(null)
+    setPlan(blankPlan(options.data))
+    setEquity(null)
     setEntry({ date: next === 'SCRATCH' ? (today ?? '') : '', price: '', shares: '' })
   }
 
@@ -408,6 +418,7 @@ export function OpenPositionDialog({
                 <Link
                   to="/playbook/$journalId"
                   params={{ journalId: created.id }}
+                  search={keepScope}
                   className={styles.primary}
                   onClick={close}
                 >
@@ -459,6 +470,21 @@ export function OpenPositionDialog({
                     </div>
                   </fieldset>
 
+                  {options.isError ? (
+                    <p className={styles.note} role="alert">
+                      Your holdings and setups could not be loaded.{' '}
+                      <button
+                        type="button"
+                        className={cx(styles.secondary, styles.small)}
+                        onClick={() => {
+                          void options.refetch()
+                        }}
+                      >
+                        Try again
+                      </button>
+                    </p>
+                  ) : null}
+
                   {source === 'HOLDING' ? (
                     <>
                       <CandidateList
@@ -466,7 +492,7 @@ export function OpenPositionDialog({
                         candidates={options.data?.holdings ?? []}
                         chosen={anchor}
                         onChoose={choose}
-                        empty={options.isPending ? 'Loading…' : 'Every open holding is already in the Playbook.'}
+                        empty={options.isPending ? 'Loading…' : options.isError ? 'Not loaded.' : 'Every open holding is already in the Playbook.'}
                       />
                       {picked ? entryFields : null}
                     </>
@@ -479,7 +505,7 @@ export function OpenPositionDialog({
                         candidates={options.data?.pastTrades ?? []}
                         chosen={anchor}
                         onChoose={choose}
-                        empty={options.isPending ? 'Loading…' : 'Every closed trade is already in the Playbook.'}
+                        empty={options.isPending ? 'Loading…' : options.isError ? 'Not loaded.' : 'Every closed trade is already in the Playbook.'}
                       />
                       {picked?.prefill ? (
                         <p className={styles.note}>The stop comes from the archived exit plan over this trade.</p>
@@ -510,6 +536,8 @@ export function OpenPositionDialog({
                             value={scratch.market}
                             onChange={(event) => {
                               setScratch({ ...scratch, market: event.target.value as 'JP' | 'US', time: EMPTY_TIME })
+                              // Typed in the other currency.
+                              setEquity(null)
                             }}
                           >
                             <option value="JP">JP</option>
@@ -708,7 +736,8 @@ export function OpenPositionDialog({
                       symbol={symbol}
                       entryDate={entry.date}
                       entryPrice={entry.price}
-                      shares={entry.shares}
+                      // A past trade is rated as it was first sized, top-ups aside.
+                      shares={source === 'PAST' && picked ? picked.firstLegShares : entry.shares}
                       form={plan}
                       accountEquity={accountEquity.trim() === '' ? null : accountEquity.trim()}
                       currency={currency}

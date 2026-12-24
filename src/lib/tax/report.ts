@@ -17,7 +17,7 @@ import Decimal from 'decimal.js'
 // remainder of the rounded total, never rated independently. See below.
 import { TAX_RATE_INCOME, TAX_RATE_TOTAL, ZERO, type AccountType } from '../domain/types'
 import type { RealizedEvent } from '../pnl/engine'
-import type { AttributedDividend } from './dividends'
+import { yenOf, type AttributedDividend } from './dividends'
 
 const ROUND = Decimal.ROUND_HALF_UP
 
@@ -50,6 +50,7 @@ export interface TaxYearSummary {
   dividendTaxWithheld: Decimal
   /** Capital gains tax + dividend withholding. */
   totalTax: Decimal
+  /** The two parts of `estimatedCapitalGainsTax`; dividend withholding is in neither. */
   incomeTaxPortion: Decimal
   localTaxPortion: Decimal
   /** Realized P&L inside NISA — tax-free, shown for contrast. */
@@ -105,7 +106,14 @@ export function summarizeYear(
   priorCarryforward: Decimal = ZERO,
 ): TaxYearSummary {
   const closes = realized.filter((close) => taxYearOf(close.settleDate, basis) === year)
-  const payouts = dividends.filter((payout) => taxYearOf(payout.payDate, basis) === year)
+  // In yen, a dollar payout at its own day's rate. One still without a rate is
+  // left out: added as it stands, it would count $1 as ¥1.
+  const payouts = dividends
+    .filter((payout) => taxYearOf(payout.payDate, basis) === year)
+    .flatMap((payout) => {
+      const inYen = yenOf(payout)
+      return inYen ? [{ ...inYen, isTaxable: payout.isTaxable }] : []
+    })
 
   const taxableCloses = closes.filter((close) => close.accountType === TAXABLE_ACCOUNT)
   const nisaCloses = closes.filter((close) => close.accountType !== TAXABLE_ACCOUNT)
@@ -123,7 +131,7 @@ export function summarizeYear(
 
   const dividendGross = payouts
     .filter((payout) => payout.isTaxable)
-    .reduce((running, payout) => running.add(payout.grossAmount), ZERO)
+    .reduce((running, payout) => running.add(payout.gross), ZERO)
   const dividendTaxWithheld = payouts.reduce(
     (running, payout) => running.add(payout.incomeTax).add(payout.localTax),
     ZERO,
@@ -140,19 +148,10 @@ export function summarizeYear(
   const capitalGainsIncomeTax = positiveNet.mul(TAX_RATE_INCOME).toDecimalPlaces(0, ROUND)
   const capitalGainsLocalTax = estimatedCapitalGainsTax.sub(capitalGainsIncomeTax)
 
-  // Dividend withholding is already whole yen per payout, rounded by Rakuten
-  // itself, so it adds in without disturbing the identity above.
-  const incomeTaxPortion = capitalGainsIncomeTax.add(
-    payouts.reduce((running, payout) => running.add(payout.incomeTax), ZERO),
-  )
-  const localTaxPortion = capitalGainsLocalTax.add(
-    payouts.reduce((running, payout) => running.add(payout.localTax), ZERO),
-  )
-
   const nisaGains = nisaCloses.reduce((running, close) => running.add(close.realizedJpy), ZERO)
   const nisaDividends = payouts
     .filter((payout) => !payout.isTaxable)
-    .reduce((running, payout) => running.add(payout.netAmount), ZERO)
+    .reduce((running, payout) => running.add(payout.net), ZERO)
 
   const wins = closes.filter((close) => close.realizedJpy.gt(0)).length
   const losses = closes.filter((close) => close.realizedJpy.lt(0)).length
@@ -170,8 +169,8 @@ export function summarizeYear(
     estimatedCapitalGainsTax,
     dividendTaxWithheld,
     totalTax,
-    incomeTaxPortion,
-    localTaxPortion,
+    incomeTaxPortion: capitalGainsIncomeTax,
+    localTaxPortion: capitalGainsLocalTax,
     nisaGains,
     nisaDividends,
     carryforwardLoss: Decimal.max(ZERO, netTaxable.neg()),
@@ -198,7 +197,7 @@ export function buildYearOverYear(
 ): YearOverYear {
   const years = new Set<number>()
   for (const close of realized) years.add(taxYearOf(close.settleDate, basis))
-  for (const payout of dividends) years.add(taxYearOf(payout.payDate, basis))
+  for (const payout of dividends) if (yenOf(payout)) years.add(taxYearOf(payout.payDate, basis))
 
   const orderedYears = [...years].sort((earlier, later) => earlier - later)
   const summaries: TaxYearSummary[] = []
@@ -257,7 +256,8 @@ export function buildYearOverYear(
     cumulativeNetAfterTax,
     totals: {
       taxableGains: sumOf((summary) => summary.taxableGains),
-      estimatedTax: sumOf((summary) => summary.totalTax),
+      // Capital gains only, so the total is the sum of the years shown above it.
+      estimatedTax: sumOf((summary) => summary.estimatedCapitalGainsTax),
       nisaGains: sumOf((summary) => summary.nisaGains),
       netAfterTax: sumOf((summary) => summary.netAfterTax),
     },

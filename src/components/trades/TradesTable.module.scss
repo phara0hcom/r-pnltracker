@@ -442,3 +442,12 @@
 .fullName {
   @include m.reveal-popover;
 }
+
+.empty {
+  padding: var(--space-7);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  text-align: center;
+
+  @include m.card;
+}

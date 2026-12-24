@@ -12,6 +12,7 @@
  */
 import * as Sentry from '@sentry/tanstackstart-react'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { createStatementResolver } from '../lib/domain/instruments'
 import { emptyParseResult, type ParseResult } from '../lib/domain/types'
 import { decodeShiftJis } from '../lib/import/decode'
 import { carriedTimes } from '../lib/import/executionTime'
@@ -24,12 +25,15 @@ import {
 } from '../lib/import/plan'
 import { parseTorizan } from '../lib/import/torizan'
 import { detectFormat, parseTradeHistory } from '../lib/import/tradeHistory'
-import { attributeDividends } from '../lib/tax/dividends'
+import { toHalfWidth } from '../lib/import/util'
+import { attributeDividends, payoutAssetClass } from '../lib/tax/dividends'
+import { isFileSaved, saveImportFile } from './importFiles.service'
 import {
   dec,
   fromTradeRow,
   idFor,
   toCashRow,
+  fromDividendRow,
   toDividendRow,
   toInstrumentRow,
   toSnapshotRow,
@@ -50,9 +54,53 @@ export interface ImportPreview {
   format: string
   plan: ImportPlan
   summary: string
+  /** New ones, not the file's total: re-importing a statement adds none. */
   snapshotCount: number
   cashCount: number
+  /** An importable file whose CSV is not held yet: worth committing if only to keep it. */
+  fileIsNew: boolean
 }
+
+/**
+ * Statement rows earlier files in one upload would add, by the key that stops
+ * them being stored twice. `previewImport` reads it and adds the file's own.
+ */
+export interface CarriedRows {
+  dividends: Set<string>
+  cash: Set<string>
+  snapshots: Set<string>
+}
+
+/** Which of a statement's cash movements and month-end holdings are not stored yet. */
+async function newStatementRows(userId: string, parsed: ParseResult, carried: CarriedRows) {
+  const cash = [...new Set(parsed.cashMovements.map((movement) => movement.sourceRowHash))]
+  const snapshots = [...new Set(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot, null).id))]
+  const [storedCash, storedSnapshots] = await Promise.all([
+    cash.length
+      ? db
+          .select({ key: cashMovements.sourceRowHash })
+          .from(cashMovements)
+          .where(and(eq(cashMovements.userId, userId), inArray(cashMovements.sourceRowHash, cash)))
+      : [],
+    snapshots.length
+      ? db.select({ key: positionSnapshots.id }).from(positionSnapshots).where(inArray(positionSnapshots.id, snapshots))
+      : [],
+  ])
+  const added = (keys: string[], stored: { key: string }[], seen: Set<string>) => {
+    const known = new Set(stored.map((row) => row.key))
+    const fresh = keys.filter((key) => !known.has(key) && !seen.has(key))
+    for (const key of fresh) seen.add(key)
+    return fresh.length
+  }
+  return {
+    cash: added(cash, storedCash, carried.cash),
+    snapshots: added(snapshots, storedSnapshots, carried.snapshots),
+  }
+}
+
+/** The formats `parseFile` reads. The rest are refused, so their files are not kept. */
+const isImportable = (format: ReturnType<typeof detectFormat>) =>
+  format === 'JP' || format === 'US' || format === 'INVST' || format === 'TORIZAN'
 
 /** Parse a single uploaded file. Never throws on a bad row. */
 export function parseFile(filename: string, bytes: Uint8Array): ParseResult {
@@ -158,6 +206,88 @@ async function existingRows(userId: string): Promise<{
   }
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** Every stored trade, as the attribution of a dividend needs them. */
+async function tradeHistory(tx: Tx, userId: string) {
+  const rows = await tx
+    .select({ trade: trades, instrument: instruments })
+    .from(trades)
+    .innerJoin(instruments, eq(trades.instrumentId, instruments.id))
+    .where(and(eq(trades.userId, userId), isNull(trades.deletedAt)))
+  return rows.map((row) =>
+    fromTradeRow(row.trade, {
+      symbol: row.instrument.symbol,
+      name: row.instrument.name,
+      assetClass: row.instrument.assetClass,
+    }),
+  )
+}
+
+/**
+ * Works out again which account earned the dividends whose account was guessed.
+ *
+ * A statement imported before the trades it pays on names its shares only by
+ * display name, so its payouts are filed under that name and as taxable. Their
+ * hashes are stored from then on, so importing the statement again skips them:
+ * the arrival of the trades is the one chance to put them right.
+ */
+async function reattributeDividends(tx: Tx, userId: string): Promise<void> {
+  const stored = await tx
+    .select({ payout: dividends, instrument: instruments })
+    .from(dividends)
+    .innerJoin(instruments, eq(dividends.instrumentId, instruments.id))
+    .where(eq(dividends.userId, userId))
+
+  // Whole groups: payments of one instrument on one day are shared out together.
+  const groupOf = (row: (typeof stored)[number]) => `${row.instrument.id}|${row.payout.payDate}`
+  const guessed = new Set(stored.filter((row) => !row.payout.attributionConfident).map(groupOf))
+  const rows = stored.filter((row) => guessed.has(groupOf(row)))
+  if (rows.length === 0) return
+
+  const history = await tradeHistory(tx, userId)
+  const traded = new Set(history.map((trade) => trade.symbol))
+  const byHash = new Map(rows.map((row) => [row.payout.sourceRowHash, row.payout]))
+  const attributed = attributeDividends(
+    rows.map(({ payout, instrument }) => ({
+      ...fromDividendRow(payout),
+      // By name, as the statement gave it: that is what resolves to a trade.
+      symbol: instrument.name,
+      name: instrument.name,
+    })),
+    history,
+  )
+
+  for (const payout of attributed) {
+    const before = byHash.get(payout.sourceRowHash)
+    if (!before || !traded.has(payout.symbol)) continue
+    const row = toDividendRow(userId, payout)
+    if (
+      row.instrumentId === before.instrumentId &&
+      row.accountType === before.accountType &&
+      row.attributionConfident === before.attributionConfident
+    ) {
+      continue
+    }
+    await tx
+      .update(dividends)
+      .set({
+        instrumentId: row.instrumentId,
+        accountType: row.accountType,
+        grossAmount: row.grossAmount,
+        incomeTax: row.incomeTax,
+        localTax: row.localTax,
+        isTaxable: row.isTaxable,
+        attributionConfident: row.attributionConfident,
+        // Worked out from the old gross and account; filled in again afterwards.
+        fxRate: null,
+        incomeTaxJpy: null,
+        localTaxJpy: null,
+      })
+      .where(and(eq(dividends.userId, userId), eq(dividends.id, before.id)))
+  }
+}
+
 /** Dry run — reports what a commit would do, writing nothing. */
 export async function previewImport(
   userId: string,
@@ -170,6 +300,7 @@ export async function previewImport(
    * as two new trades, where the commit inserts one and restates it.
    */
   pending: readonly StoredTrade[] = [],
+  carried: CarriedRows = { dividends: new Set(), cash: new Set(), snapshots: new Set() },
 ): Promise<ImportPreview> {
   return Sentry.startSpan(
     { name: 'previewImport', op: 'import.preview', attributes: { bytes: bytes.length } },
@@ -191,8 +322,10 @@ export async function previewImport(
       const plan = planImport(
         parsed,
         [...existing.trades.filter((row) => !pendingIds.has(row.id)), ...pending],
-        existing.dividends,
+        new Set([...existing.dividends, ...carried.dividends]),
       )
+      for (const payout of plan.newDividends) carried.dividends.add(payout.sourceRowHash)
+      const fresh = await newStatementRows(userId, parsed, carried)
 
       span.setAttribute('newTrades', plan.newTrades.length)
       span.setAttribute('restatedTrades', plan.restatedTrades.length)
@@ -200,13 +333,15 @@ export async function previewImport(
       span.setAttribute('supersededTrades', plan.supersededTrades.length)
       span.setAttribute('duplicateTrades', plan.duplicateTrades)
 
+      const format = detectFormat(decodeShiftJis(bytes))
       return {
         filename,
-        format: detectFormat(decodeShiftJis(bytes)) ?? 'UNKNOWN',
+        format: format ?? 'UNKNOWN',
         plan,
         summary: describePlan(plan),
-        snapshotCount: parsed.snapshots.length,
-        cashCount: parsed.cashMovements.length,
+        snapshotCount: fresh.snapshots,
+        cashCount: fresh.cash,
+        fileIsNew: isImportable(format) && !(await isFileSaved(userId, bytes)),
       }
     },
   )
@@ -247,7 +382,8 @@ export async function commitImport(
   )
   const plan = planImport(parsed, existing.trades, existing.dividends)
 
-  const format = detectFormat(decodeShiftJis(bytes)) ?? 'UNKNOWN'
+  const detected = detectFormat(decodeShiftJis(bytes))
+  const format = detected ?? 'UNKNOWN'
   const batchId = idFor('batch', userId, filename, new Date().toISOString())
 
   /*
@@ -266,42 +402,26 @@ export async function commitImport(
       attributes: { format, newTrades: plan.newTrades.length },
     },
     () => db.transaction(async (tx) => {
+    const fileId = isImportable(detected)
+      ? await saveImportFile(tx, userId, { filename, fileType: format, bytes })
+      : null
     await tx.insert(importBatches).values({
       id: batchId,
       userId,
       filename,
       fileType: format,
+      fileId,
       rowsParsed: parsed.trades.length + parsed.dividends.length,
       rowsInserted: plan.newTrades.length + plan.newDividends.length,
       rowsSkipped: plan.duplicateTrades + plan.duplicateDividends,
       errors: plan.errors.map((error) => ({ line: error.line, message: error.message })),
     })
 
-    // Instruments first — trades, dividends and snapshots all reference them.
-    //
-    // Both sources state an asset class, but they are not equally trustworthy:
-    // the trade history carries full metadata, while a statement only knows what
-    // its section header said. So snapshots insert weakly and the trade history
-    // overwrites, which also repairs any row an earlier statement-first import
-    // classified wrongly — that used to be permanent, because the class is read
-    // back from this table for every trade the engine sees.
+    // Instruments first — the trades reference them. The trade history carries
+    // full metadata, so it overwrites what a dividend's name alone gave a row.
     const dedupe = <T extends { id: string }>(rows: T[]): T[] => {
       const seen = new Set<string>()
       return rows.filter((row) => (seen.has(row.id) ? false : (seen.add(row.id), true)))
-    }
-
-    const fromSnapshots = dedupe(
-      parsed.snapshots.map((snapshot) =>
-        toInstrumentRow({
-          symbol: snapshot.symbol,
-          name: snapshot.name,
-          assetClass: snapshot.assetClass,
-          currency: snapshot.assetClass === 'US_EQUITY' ? 'USD' : 'JPY',
-        }),
-      ),
-    )
-    if (fromSnapshots.length) {
-      await tx.insert(instruments).values(fromSnapshots).onConflictDoNothing()
     }
 
     const fromTrades = dedupe(
@@ -474,24 +594,33 @@ export async function commitImport(
         )
     }
 
+    if (plan.newTrades.length) await reattributeDividends(tx, userId)
+
     // Attribution needs every trade, not just this file's, to resolve which
     // account held the units on the pay date.
     if (plan.newDividends.length) {
-      const allTrades = await tx
-        .select({ trade: trades, instrument: instruments })
-        .from(trades)
-        .innerJoin(instruments, eq(trades.instrumentId, instruments.id))
-        .where(eq(trades.userId, userId))
+      const attributed = attributeDividends(plan.newDividends, await tradeHistory(tx, userId))
 
-      const history = allTrades.map((row) =>
-        fromTradeRow(row.trade, {
-          symbol: row.instrument.symbol,
-          name: row.instrument.name,
-          assetClass: row.instrument.assetClass,
-        }),
-      )
+      // A payout can name something no trade has — a dollar MMF — and
+      // `instrument_id` is a foreign key, so without its own row that one payout
+      // fails the whole statement. Weak, because an instrument already stored
+      // knows more than the cash ledger does.
+      await tx
+        .insert(instruments)
+        .values(
+          dedupe(
+            attributed.map((payout) =>
+              toInstrumentRow({
+                symbol: payout.symbol,
+                name: payout.name,
+                assetClass: payoutAssetClass(payout),
+                currency: payout.currency,
+              }),
+            ),
+          ),
+        )
+        .onConflictDoNothing()
 
-      const attributed = attributeDividends(plan.newDividends, history)
       await tx
         .insert(dividends)
         .values(attributed.map((payout) => toDividendRow(userId, payout)))
@@ -499,9 +628,19 @@ export async function commitImport(
     }
 
     if (parsed.snapshots.length) {
+      // Matched to a traded instrument, never given one of its own: a statement
+      // prints `TENABLE HLD` for TENB, which filed every US share and fund held
+      // a second time under its shortened name.
+      const history = await tradeHistory(tx, userId)
+      const traded = new Set(history.map((trade) => trade.symbol))
+      const resolve = createStatementResolver(history, toHalfWidth)
+      const symbolOf = (name: string) => {
+        const symbol = traded.has(name) ? name : resolve(name)
+        return symbol !== null && traded.has(symbol) ? symbol : null
+      }
       await tx
         .insert(positionSnapshots)
-        .values(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot)))
+        .values(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot, symbolOf(snapshot.symbol))))
         .onConflictDoNothing()
     }
 

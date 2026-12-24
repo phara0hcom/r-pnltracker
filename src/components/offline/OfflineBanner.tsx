@@ -10,7 +10,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useSyncExternalStore } from 'react'
 import styles from './OfflineBanner.module.scss'
-import { getOffline, getServerOffline, resetSavedCopy, subscribeOffline } from './offlineStore'
+import { getOffline, getServerOffline, resetSavedCopy, screenChanging, screenShown, subscribeOffline } from './offlineStore'
 import { savedAtLabel } from '~/lib/offline/messages'
 
 export function OfflineBanner() {
@@ -28,10 +28,11 @@ export function OfflineBanner() {
   useEffect(
     () =>
       router.subscribe('onBeforeNavigate', (event) => {
-        if (event.fromLocation && event.hrefChanged) resetSavedCopy()
+        if (event.fromLocation && event.hrefChanged) screenChanging()
       }),
     [router],
   )
+  useEffect(() => router.subscribe('onResolved', screenShown), [router])
 
   // Back online with old figures showing: reload the screen rather than leave
   // them up until the next navigation.

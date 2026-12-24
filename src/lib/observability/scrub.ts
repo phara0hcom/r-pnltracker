@@ -75,6 +75,17 @@ export function redactTvSecret(value: string): string {
   return value.replace(/\/api\/tv\/[^/?#\s]+/g, '/api/tv/[redacted]')
 }
 
+/**
+ * Drops the bound values from a failed query's message.
+ *
+ * Drizzle writes them into the error text — `Failed query: insert … params: …` —
+ * so a rejected insert carries the amounts, dates and user id of every row it
+ * held. The SQL before them is only placeholders, and says which write failed.
+ */
+export function redactQueryParams(value: string): string {
+  return value.replace(/(Failed query:[\s\S]*?\bparams:)[\s\S]*/, '$1 [redacted]')
+}
+
 /** Query gone, webhook secret redacted — the two rules, applied to one string. */
 function scrubUrlString(value: string): string {
   const cut = value.indexOf('?')
@@ -185,6 +196,21 @@ export function scrubEvent<E extends Event>(event: E): E {
     scrubbed.sdkProcessingMetadata = metadata
   }
 
+  if (typeof scrubbed.message === 'string') {
+    scrubbed.message = redactQueryParams(scrubbed.message)
+  }
+
+  if (scrubbed.exception?.values) {
+    scrubbed.exception = {
+      ...scrubbed.exception,
+      values: scrubbed.exception.values.map((exception) =>
+        exception.value === undefined
+          ? exception
+          : { ...exception, value: redactQueryParams(exception.value) },
+      ),
+    }
+  }
+
   if (typeof scrubbed.transaction === 'string') {
     scrubbed.transaction = redactTvSecret(scrubbed.transaction)
   }
@@ -244,12 +270,15 @@ export function scrubBreadcrumb(crumb: Breadcrumb): Breadcrumb {
   const scrubbed: Breadcrumb = { ...crumb }
 
   if (typeof scrubbed.message === 'string') {
-    scrubbed.message = redactTvSecret(scrubbed.message)
+    scrubbed.message = redactQueryParams(redactTvSecret(scrubbed.message))
   }
 
   if (scrubbed.data) {
-    const url = scrubUrl(scrubbed.data.url)
-    scrubbed.data = url === undefined ? scrubbed.data : { ...scrubbed.data, url }
+    // A console breadcrumb carries the logged values again, raw, beside the
+    // message they were joined into — an error object with its query among them.
+    const { arguments: _arguments, ...data } = scrubbed.data
+    const url = scrubUrl(data.url)
+    scrubbed.data = url === undefined ? data : { ...data, url }
   }
 
   return scrubbed

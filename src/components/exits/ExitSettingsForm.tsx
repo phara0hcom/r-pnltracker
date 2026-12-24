@@ -192,7 +192,7 @@ export function ExitSettingsForm({
       ) : null}
 
       <div className={styles.actions}>
-        {save.isSuccess ? <span className={styles.saved}>Saved</span> : null}
+        {save.isSuccess && form === settings ? <span className={styles.saved}>Saved</span> : null}
         <PendingButton
           type="submit"
           className={cx(styles.primary, save.isPending && styles.busy)}

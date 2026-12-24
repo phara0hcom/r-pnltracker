@@ -84,14 +84,14 @@ export function RouteProgress({ loading }: { loading: boolean }) {
  * router holds it until the new matches have rendered, so the indicator cannot
  * disappear while the screen is still the old one.
  *
- * Two things count as busy: opening a different screen, and changing `scope`.
- * A pathname check alone would miss the second — the sidebar's All/NISA/特定
+ * Two things count as busy: opening a different screen, and changing `scope` or
+ * `market`. A pathname check alone would miss the second — the sidebar's All/NISA/特定
  * switch navigates to the *same* path, and Dashboard, Positions, Stats and
  * Dividends all declare `scope` in `loaderDeps`, so it re-runs the engine on the
  * server and does need the indicator.
  *
- * `scope` is named explicitly because it is the only search param in the app
- * that drives a loader. Every other same-path param — Trades' filters, sorting
+ * They are named explicitly because they are the only search params in the app
+ * that drive a loader — `market` on Positions. Every other same-path param — Trades' filters, sorting
  * and paging — is applied to rows already in memory, so there is nothing to wait
  * for, yet they tripped the raw router flags all the same: every keystroke in
  * the Trades search box faded the page out from under the field being typed
@@ -105,7 +105,7 @@ export function useRouteLoading(): boolean {
       // Nothing resolved yet means the first load, which is a real one.
       if (!from) return true
       if (from.pathname !== s.location.pathname) return true
-      return from.search.scope !== s.location.search.scope
+      return from.search.scope !== s.location.search.scope || from.search.market !== s.location.search.market
     },
   })
 }

@@ -26,6 +26,7 @@ import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
 import { PendingButton } from '~/components/ui/Spinner'
 import { TagInput, withDraft } from '~/components/ui/TagInput'
+import { accountScopeSchema, keepScope } from '~/lib/accountScope'
 import { cx } from '~/lib/cx'
 import { formatJst, resolveExecutedAt, timedMarket, toTimeInput } from '~/lib/import/executionTime'
 import { tradingViewUrl } from '~/lib/tradingview'
@@ -44,6 +45,7 @@ import {
 } from '~/server/playbook'
 
 export const Route = createFileRoute('/_authed/playbook/$journalId')({
+  validateSearch: accountScopeSchema,
   component: Position,
   loader: ({ params }) => getPosition({ data: { id: params.journalId } }),
 })
@@ -189,7 +191,9 @@ function LegCard({ position, leg }: { position: PositionDetail; leg: LegView }) 
   const [seen, setSeen] = useState(leg.note)
   if (leg.note !== seen) {
     setSeen(leg.note)
-    setNote(leg.note)
+    // Typing carries on while a save is under way; only an untouched box, or one
+    // that already says this, takes the stored note.
+    if (note.trim() === seen.trim() || note.trim() === leg.note.trim()) setNote(leg.note)
   }
   const market = timedMarket(position.assetClass)
   const stored = leg.executedAt ? new Date(leg.executedAt) : null
@@ -207,6 +211,8 @@ function LegCard({ position, leg }: { position: PositionDetail; leg: LegView }) 
           ...patch,
         },
       }),
+    undefined,
+    `leg-${position.id}-${leg.firstTradeId ?? leg.annotationId ?? leg.date}`,
   )
   const saveTime = usePlaybookAction((executedAt: string | null): Promise<ActionResult> =>
     saveLegTime({ data: { journalId: position.id, firstTradeId: leg.firstTradeId ?? '', executedAt } }),
@@ -339,16 +345,27 @@ function Unattached({ position }: { position: PositionDetail }) {
 }
 
 function Review({ position }: { position: PositionDetail }) {
-  const save = usePlaybookAction(
-    (patch: { criteriaMet?: string[]; mistakes?: string[]; lessons?: string }): Promise<ActionResult> =>
-      updatePosition({ data: { id: position.id, ...patch } }),
+  // One each: a list is sent whole, and `pendingInput` holds only the last write,
+  // so sharing one lost a tick made just before a mistake was added.
+  const saveCriteria = usePlaybookAction(
+    (criteriaMet: string[]): Promise<ActionResult> => updatePosition({ data: { id: position.id, criteriaMet } }),
+    undefined,
+    `criteria-${position.id}`,
+  )
+  const saveMistakes = usePlaybookAction(
+    (mistakes: string[]): Promise<ActionResult> => updatePosition({ data: { id: position.id, mistakes } }),
+    undefined,
+    `mistakes-${position.id}`,
+  )
+  const saveLessons = usePlaybookAction(
+    (lessons: string): Promise<ActionResult> => updatePosition({ data: { id: position.id, lessons } }),
   )
   const [lessons, setLessons] = useState(position.lessons)
   const [draft, setDraft] = useState('')
   const criteria = position.setup?.criteria ?? []
   const disabled = position.archived
-  const criteriaMet = save.pendingInput?.criteriaMet ?? position.criteriaMet
-  const mistakes = save.pendingInput?.mistakes ?? position.mistakes
+  const criteriaMet = saveCriteria.pendingInput ?? position.criteriaMet
+  const mistakes = saveMistakes.pendingInput ?? position.mistakes
   return (
     <Section title="Review">
       {criteria.length > 0 ? (
@@ -360,11 +377,11 @@ function Review({ position }: { position: PositionDetail }) {
                 type="checkbox"
                 checked={criteriaMet.includes(criterion.id)}
                 onChange={(event) => {
-                  save.run({
-                    criteriaMet: event.target.checked
+                  saveCriteria.run(
+                    event.target.checked
                       ? [...criteriaMet, criterion.id]
                       : criteriaMet.filter((id) => id !== criterion.id),
-                  })
+                  )
                 }}
               />
               {criterion.text}
@@ -384,7 +401,7 @@ function Review({ position }: { position: PositionDetail }) {
           placeholder="Chased, no stop, sized too big…"
           disabled={disabled}
           onChange={(mistakes) => {
-            save.run({ mistakes })
+            saveMistakes.run(mistakes)
           }}
           onDraftChange={setDraft}
         />
@@ -396,7 +413,7 @@ function Review({ position }: { position: PositionDetail }) {
                 type="button"
                 className={styles.suggestion}
                 onClick={() => {
-                  save.run({ mistakes: withDraft(mistakes, tag) })
+                  saveMistakes.run(withDraft(mistakes, tag))
                 }}
               >
                 + {tag}
@@ -422,16 +439,18 @@ function Review({ position }: { position: PositionDetail }) {
         <div className={styles.rowEnd}>
           <PendingButton
             className={styles.button}
-            pending={save.pending}
+            pending={saveLessons.pending}
             onClick={() => {
-              save.run({ lessons: lessons.trim() })
+              saveLessons.run(lessons.trim())
             }}
           >
             Save lessons
           </PendingButton>
         </div>
       ) : null}
-      {save.problem ? <p role="alert">{save.problem}</p> : null}
+      {saveCriteria.problem ? <p role="alert">{saveCriteria.problem}</p> : null}
+      {saveMistakes.problem ? <p role="alert">{saveMistakes.problem}</p> : null}
+      {saveLessons.problem ? <p role="alert">{saveLessons.problem}</p> : null}
     </Section>
   )
 }
@@ -452,7 +471,7 @@ function Position() {
   })
 
   const leave = () => {
-    void navigate({ to: '/playbook' })
+    void navigate({ to: '/playbook', search: keepScope })
   }
   const archive = usePlaybookAction((id: string): Promise<ActionResult> => archivePosition({ data: { id } }), leave)
   const remove = usePlaybookAction((id: string): Promise<ActionResult> => deletePosition({ data: { id } }), leave)
@@ -460,7 +479,7 @@ function Position() {
   if (!position) {
     return (
       <>
-        <Link to="/playbook" className={styles.back}>
+        <Link to="/playbook" search={keepScope} className={styles.back}>
           ← Playbook
         </Link>
         <Empty>That position no longer exists.</Empty>
@@ -480,7 +499,7 @@ function Position() {
 
   return (
     <>
-      <Link to="/playbook" className={styles.back}>
+      <Link to="/playbook" search={keepScope} className={styles.back}>
         ← Playbook
       </Link>
       <PageHeader title={`${position.symbol} ${position.name}`} meta={meta}>

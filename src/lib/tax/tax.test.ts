@@ -8,8 +8,9 @@ import Decimal from 'decimal.js'
 import { describe, expect, it } from 'vitest'
 import { loadAllStatements, loadAllTrades } from '../import/loadFixtures'
 import { runEngine } from '../pnl/engine'
-import { attributeDividends, grossUpDividend } from './dividends'
+import { attributeDividends, grossUpDividend, payoutAssetClass, withholdingInYen, yenOf } from './dividends'
 import { buildYearOverYear, summarizeYear, taxYearOf } from './report'
+import { makeTrade } from '~/test/trade'
 
 const trades = loadAllTrades().trades
 const statements = loadAllStatements()
@@ -30,6 +31,66 @@ describe('withholding reconstruction', () => {
       const { gross, incomeTax, localTax } = grossUpDividend(new Decimal(net))
       expect(gross.sub(incomeTax).sub(localTax).toFixed()).toBe(String(net))
     }
+  })
+})
+
+describe('a payout in dollars', () => {
+  /** The 2026-11-30 distribution that failed the import: in no trade, and under a dollar. */
+  const payout = {
+    payDate: '2026-11-30',
+    symbol: 'USD MMF',
+    name: 'USD MMF',
+    accountType: 'SPECIFIC' as const,
+    kind: 'DISTRIBUTION' as const,
+    netAmount: new Decimal('0.94'),
+    currency: 'USD' as const,
+    sourceRowHash: 'usd-mmf',
+    sourceFile: '20261130_torizan.csv',
+  }
+
+  it('is grossed up to the cent, not the yen', () => {
+    const [row] = attributeDividends([payout], trades)
+    expect(row!.grossAmount.toFixed()).toBe('1.18')
+    expect(row!.incomeTax.toFixed()).toBe('0.18')
+    expect(row!.localTax.toFixed()).toBe('0.06')
+  })
+
+  it('counts in yen at its own rate once it has one', () => {
+    const [row] = attributeDividends([payout], trades)
+    const fxRate = new Decimal('158.52')
+    const tax = withholdingInYen(row!.grossAmount, fxRate, row!.isTaxable)
+    const converted = { ...row!, fxRate, incomeTaxJpy: tax.incomeTax, localTaxJpy: tax.localTax }
+
+    // $1.18 × 158.52 = ¥187; 15.315% → ¥28, 5% → ¥9, fractions dropped.
+    const inYen = yenOf(converted)!
+    expect(inYen.gross.toFixed()).toBe('187')
+    expect(inYen.incomeTax.toFixed()).toBe('28')
+    expect(inYen.localTax.toFixed()).toBe('9')
+    expect(inYen.net.toFixed()).toBe('150')
+
+    const summary = summarizeYear(2026, [], [converted], 'CALENDAR')
+    expect(summary.dividendGross.toFixed()).toBe('187')
+    expect(summary.totalTax.toFixed()).toBe('37')
+    expect(summary.netAfterTax.toFixed()).toBe('150')
+  })
+
+  it('has no yen withholding in an exempt account', () => {
+    const tax = withholdingInYen(new Decimal(100), new Decimal(150), false)
+    expect(tax.incomeTax.add(tax.localTax).toFixed()).toBe('0')
+  })
+
+  it('is left out of the yen totals while it has no rate', () => {
+    const { years } = buildYearOverYear([], attributeDividends([payout], trades))
+    expect(years).toHaveLength(0)
+    const summary = summarizeYear(2026, [], attributeDividends([payout], trades), 'CALENDAR')
+    expect(summary.dividendGross.toFixed()).toBe('0')
+    expect(summary.totalTax.toFixed()).toBe('0')
+  })
+
+  it('takes its asset class from what kind of payout it is', () => {
+    expect(payoutAssetClass(payout)).toBe('FUND')
+    expect(payoutAssetClass({ kind: 'DIVIDEND', currency: 'USD' })).toBe('US_EQUITY')
+    expect(payoutAssetClass({ kind: 'DIVIDEND', currency: 'JPY' })).toBe('JP_EQUITY')
   })
 })
 
@@ -244,5 +305,48 @@ describe('year-over-year', () => {
       expect(y.estimatedCapitalGainsTax.lte(y.netTaxable.mul('0.20315').add(1))).toBe(true)
     }
     expect(yoy.totals.nisaGains.gt(0)).toBe(true)
+  })
+})
+
+describe('totals across years', () => {
+  it('add up to the years shown above them', () => {
+    const { years, totals } = buildYearOverYear(engine.realized, dividends)
+    const sum = years.reduce((running, year) => running.add(year.estimatedCapitalGainsTax), new Decimal(0))
+    expect(totals.estimatedTax.toFixed()).toBe(sum.toFixed())
+    for (const year of years) {
+      // A year's split is of the figure above it, dividends or not.
+      expect(year.incomeTaxPortion.add(year.localTaxPortion).toFixed()).toBe(year.estimatedCapitalGainsTax.toFixed())
+    }
+  })
+})
+
+describe('a share that moved between accounts before its dividend was paid', () => {
+  const share = (accountType: 'SPECIFIC' | 'NISA_GROWTH', side: 'BUY' | 'SELL', date: string, quantity: number) =>
+    makeTrade({
+      symbol: '8411',
+      name: 'みずほフィナンシャルG',
+      accountType,
+      side,
+      tradeDate: date,
+      settleDate: date,
+      quantity: new Decimal(quantity),
+    })
+  const payout = {
+    payDate: '2026-06-08',
+    symbol: 'みずほフィナンシャルG',
+    name: 'みずほフィナンシャルG',
+    accountType: 'SPECIFIC' as const,
+    kind: 'DIVIDEND' as const,
+    netAmount: new Decimal(7969),
+    currency: 'JPY' as const,
+    sourceRowHash: 'x',
+    sourceFile: 'x.csv',
+  }
+
+  it('is not claimed to be certain', () => {
+    const held = [share('SPECIFIC', 'BUY', '2025-01-10', 1000), share('NISA_GROWTH', 'BUY', '2025-01-10', 100)]
+    const sold = share('SPECIFIC', 'SELL', '2026-05-12', 1000)
+    expect(attributeDividends([payout], [...held, sold])[0]!.attributionConfident).toBe(false)
+    expect(attributeDividends([payout], held)[0]!.attributionConfident).toBe(true)
   })
 })

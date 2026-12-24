@@ -12,7 +12,6 @@ import Decimal from 'decimal.js'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { idFor } from './mappers'
 import { exitFeedBars, exitRules, exitSettings, instruments } from './schema'
-import type { exitFeedDeliveries } from './schema'
 import { db } from './index'
 import type { AccountType, AssetClass } from '~/lib/domain/types'
 import { DEFAULT_EXIT_SETTINGS, type ExitSettings, type FeedBar, type TrailingMethod } from '~/lib/exit/types'
@@ -122,23 +121,6 @@ export async function listExitRules(
     .innerJoin(instruments, eq(exitRules.instrumentId, instruments.id))
     .where(and(...conditions))
     .orderBy(asc(exitRules.entryDate))
-
-  return rows.map(toRecord)
-}
-
-/**
- * Every live plan against one instrument, whichever user owns it.
- *
- * Unscoped by user, like `barsFor` — the webhook's notify path knows only the
- * instrument a bar just arrived for, not who is asking. Callers group the
- * result by `userId` themselves.
- */
-export async function listExitRulesForInstrument(instrumentId: string): Promise<ExitRuleRecord[]> {
-  const rows = await db
-    .select({ rule: exitRules, instrument: instruments })
-    .from(exitRules)
-    .innerJoin(instruments, eq(exitRules.instrumentId, instruments.id))
-    .where(and(eq(exitRules.instrumentId, instrumentId), isNull(exitRules.archivedAt)))
 
   return rows.map(toRecord)
 }
@@ -498,20 +480,6 @@ export async function storeFeedBar(input: FeedBarDelivery): Promise<StoredFeedBa
 
   return row ?? null
 }
-
-// ── Delivery log ────────────────────────────────────────────────────────────
-
-/**
- * How a delivery ended — see the enum on the table for what each means.
- *
- * The rows themselves are no longer written. The screen that read
- * them is gone and Sentry carries the same outcomes now, so the log's own round
- * trip was a third of what the webhook made TradingView wait for. `exit_feed_
- * deliveries` is left in the schema rather than dropped: the table still holds
- * the history it collected, and removing it is a migration and a decision about
- * that data, not a consequence of deleting a screen.
- */
-export type FeedDeliveryOutcome = (typeof exitFeedDeliveries.$inferInsert)['outcome']
 
 // ── Settings ────────────────────────────────────────────────────────────────
 

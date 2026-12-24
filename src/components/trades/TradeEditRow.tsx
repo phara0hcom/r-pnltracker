@@ -109,6 +109,9 @@ export function TradeEditRow({
         setErrors(result.errors ?? { _: 'Could not save.' })
       }
     },
+    onError: (error) => {
+      setErrors({ _: error.message || 'Could not save.' })
+    },
   })
 
   const set = (key: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -117,9 +120,10 @@ export function TradeEditRow({
 
   /** Enter saves, Escape cancels — expected of any inline editor. */
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
+    // A button does its own thing on Enter: on Cancel this used to save.
+    if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault()
-      save.mutate()
+      if (!save.isPending) save.mutate()
     } else if (e.key === 'Escape') {
       e.preventDefault()
       onCancel()
@@ -262,7 +266,7 @@ export function TradeEditRow({
         )}
       </tr>
 
-      <tr className={styles.editingAux}>
+      <tr className={styles.editingAux} onKeyDown={onKeyDown}>
         <td colSpan={visible.size}>
           <div className={styles.auxRow}>
             <label className={styles.memoField}>

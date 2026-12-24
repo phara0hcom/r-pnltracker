@@ -717,6 +717,21 @@ describe.skipIf(!containerAvailable)('a leg’s time', () => {
   })
 })
 
+describe.skipIf(!containerAvailable)('rating a leg twice in quick succession', () => {
+  it('keeps one row, and a rating does not clear the note sent beside it', async () => {
+    const [anchor] = await store(buy('2026-09-01'))
+    const id = value(await playbook!.createJournalEntry(USER, position({ anchorTradeId: anchor! })))
+    const leg = { side: 'ENTRY' as const, date: '2026-09-01', firstTradeId: anchor! }
+    const results = await Promise.all([
+      playbook!.setLegAnnotation(USER, id, { ...leg, rating: 7 }),
+      playbook!.setLegAnnotation(USER, id, { ...leg, note: 'breakout' }),
+    ])
+    expect(results.every((result) => result.ok)).toBe(true)
+    const { rows } = await sql!.query('select rating, note from journal_legs')
+    expect(rows).toEqual([{ rating: 7, note: 'breakout' }])
+  })
+})
+
 describe.skipIf(!containerAvailable)('saving a trade’s shared note', () => {
   it('writes nothing when the note is the one already showing, so a memo is not copied', async () => {
     const [anchor] = await store(buy('2026-09-01'))

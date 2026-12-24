@@ -10,6 +10,7 @@ import { authed } from './middleware'
 import { listTrades } from '~/db/trades.service'
 import { accountFilterInput } from '~/lib/accountScope'
 import { matchesAccountFilter, ZERO } from '~/lib/domain/types'
+import { todayFor } from '~/lib/exit/calendar'
 import { ANNUAL_GROWTH_LIMIT, ANNUAL_TSUMITATE_LIMIT, buildNisaReport } from '~/lib/nisa/quota'
 import { runEngine, type RealizedEvent } from '~/lib/pnl/engine'
 import { attributeFx } from '~/lib/pnl/fxAttribution'
@@ -134,9 +135,9 @@ export interface DashboardTaxYear {
   closes: number
 }
 
-/** Monday-start week containing `now`, as an inclusive ISO date range. */
-function currentWeek(now: Date): { from: string; to: string } {
-  const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+/** Monday-start week containing `today`, as an inclusive ISO date range. */
+function currentWeek(today: string): { from: string; to: string } {
+  const midnightUtc = new Date(`${today}T00:00:00Z`)
   // getUTCDay is Sunday-based; shift so Monday is 0.
   const offsetFromMonday = (midnightUtc.getUTCDay() + 6) % 7
   const monday = new Date(midnightUtc)
@@ -246,11 +247,13 @@ export const getDashboard = createServerFn({ method: 'GET' })
     // that made dollars while the yen strengthened counts for what it made in
     // yen. The dollar side is shown alongside, not instead — see `markets`.
     const stats = computeStats(engine.realized)
-    const now = new Date()
-    const nisa = buildNisaReport(trades, engine.realized, now.getFullYear())
+    // The day in Japan, as trade dates are. The server runs in UTC, which is still
+    // on yesterday — and at a boundary last month or last year — until 09:00.
+    const today = todayFor('JP')
+    const year = Number(today.slice(0, 4))
+    const nisa = buildNisaReport(trades, engine.realized, year)
     const fx = attributeFx(engine.realized)
 
-    const year = now.getFullYear()
     const frameOf = (name: 'NISA_GROWTH' | 'NISA_TSUMITATE') =>
       nisa.annual.find((usage) => usage.year === year && usage.frame === name)
     const growth = frameOf('NISA_GROWTH')
@@ -264,11 +267,10 @@ export const getDashboard = createServerFn({ method: 'GET' })
       ZERO,
     )
 
-    const week = currentWeek(now)
-    const monthStart = `${now.toISOString().slice(0, 7)}-01`
-    const monthEnd = `${now.toISOString().slice(0, 7)}-${String(
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate(),
-    )}`
+    const week = currentWeek(today)
+    const month = today.slice(0, 7)
+    // Day 0 of the next month is the last of this one.
+    const monthEnd = new Date(Date.UTC(year, Number(month.slice(5)), 0)).toISOString().slice(0, 10)
 
     return {
       tradeCount: trades.length,
@@ -281,7 +283,7 @@ export const getDashboard = createServerFn({ method: 'GET' })
       profitFactor: stats.profitFactor,
       maxDrawdownJpy: stats.maxDrawdown.toFixed(0),
       week: summarize(engine.realized, 'This week', week.from, week.to),
-      month: summarize(engine.realized, 'This month', monthStart, monthEnd),
+      month: summarize(engine.realized, 'This month', `${month}-01`, monthEnd),
       monthly: monthlySeries(engine.realized),
       markets: toSplitView(splitByMarket(engine.realized)),
       nisa:

@@ -43,6 +43,41 @@
       "when": 1793626057206,
       "tag": "0005_playbook",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798114298534,
+      "tag": "0006_dividend_fx_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798115543728,
+      "tag": "0007_drop_push_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798147036722,
+      "tag": "0008_value_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798148580194,
+      "tag": "0009_drop_unused",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798148801658,
+      "tag": "0010_import_files",
+      "breakpoints": true
     }
   ]
 }

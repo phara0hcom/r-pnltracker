@@ -15,6 +15,7 @@ import {
   torizanFiles,
   tradeHistoryFiles,
 } from './loadFixtures'
+import { parseTorizan } from './torizan'
 import { detectFormat } from './tradeHistory'
 import { parseAccountType, parseDate, parseNum, parsePointsUsed, toHalfWidth } from './util'
 
@@ -275,5 +276,21 @@ describe('monthly statements', () => {
 
   it('parses statements without errors', () => {
     expect(result.errors).toEqual([])
+  })
+})
+
+describe('identical payouts in one statement', () => {
+  it('are kept apart, the first under the hash it always had', () => {
+    const row = '"2026/06/08","","【円】","配当金","","みずほフィナンシャルＧ","","","","","","14,500"'
+    const statement = (rows: string[]) =>
+      parseTorizan(
+        ['"取引明細（金銭及び有価証券の推移）"', '"受渡年月日","約定年月日","通貨名","取引"', ...rows].join('\n'),
+        '20260630_torizan.csv',
+      ).dividends.map((payout) => payout.sourceRowHash)
+
+    const [only] = statement([row])
+    const both = statement([row, row])
+    expect(both[0]).toBe(only)
+    expect(new Set(both).size).toBe(2)
   })
 })

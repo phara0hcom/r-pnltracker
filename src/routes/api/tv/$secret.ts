@@ -19,7 +19,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createFileRoute } from '@tanstack/react-router'
 import { waitUntil } from '@vercel/functions'
-import { storeFeedBar, type FeedDeliveryOutcome } from '~/db/exit.service'
+import { storeFeedBar } from '~/db/exit.service'
 import { cacheFeedClose } from '~/db/prices.service'
 import type { FeedPayload } from '~/lib/exit/webhook'
 import {
@@ -32,6 +32,7 @@ import {
   feedDeliveryReport,
   SLOW_ACCEPT_MS,
   TV_WEBHOOK_ROUTE,
+  type FeedOutcome,
 } from '~/lib/observability/feedDelivery'
 import {
   breadcrumb,
@@ -40,7 +41,6 @@ import {
   reportMeasurement,
   reportWarning,
 } from '~/lib/observability/report'
-import { notifyExitActionChanges } from '~/server/exitNotifications'
 
 const json = (body: unknown, status: number): Response =>
   new Response(JSON.stringify(body), {
@@ -225,11 +225,7 @@ async function processDelivery(delivery: PendingDelivery): Promise<void> {
       // returned — so it has to go to Sentry or nowhere.
       console.error(`[tv] no instrument for ticker ${ticker} — bar discarded`)
       const totalDurationMs = Math.round(performance.now() - acceptedAt)
-      // Typed as the database's own enum, so if `exit_feed_deliveries.outcome`
-      // ever changes, `feedDeliveryReport`'s union has to follow it or this
-      // stops compiling — the one place that drift would otherwise go unnoticed
-      // now that nothing writes the table itself.
-      const outcome: FeedDeliveryOutcome = 'UNKNOWN_TICKER'
+      const outcome: FeedOutcome = 'UNKNOWN_TICKER'
       reportMeasurement('tv_webhook.process_duration', totalDurationMs, 'millisecond', {
         outcome,
         storeDurationMs,
@@ -289,7 +285,7 @@ async function processDelivery(delivery: PendingDelivery): Promise<void> {
     // The measurement is the answer to "is anything arriving and landing at
     // all" — every processed delivery, counted and timed, billed against the
     // metric quota rather than the error budget.
-    const outcome: FeedDeliveryOutcome = 'STORED'
+    const outcome: FeedOutcome = 'STORED'
     reportMeasurement('tv_webhook.process_duration', totalDurationMs, 'millisecond', {
       outcome,
       storeDurationMs,
@@ -313,15 +309,6 @@ async function processDelivery(delivery: PendingDelivery): Promise<void> {
       reportWarning(report.message, tags, report.fingerprint)
     } else {
       breadcrumb(report.message, tags)
-    }
-
-    // Its own try/catch, isolated from the store/price outcome reporting
-    // above: a notify failure is a different fault from a bar failing to
-    // store, and must not be folded into the same outcome tag.
-    try {
-      await notifyExitActionChanges(instrumentId)
-    } catch (error) {
-      reportError(error, { route: TV_WEBHOOK_ROUTE, phase: 'notify', symbol })
     }
   } catch (error) {
     /*
@@ -382,7 +369,7 @@ export const Route = createFileRoute('/api/tv/$secret')({
           // Logged as well as returned: TradingView shows delivery failures only
           // as a status code, so the reason has to be findable server-side.
           console.error(`[tv] rejected payload: ${parsed.error}`)
-          const outcome: FeedDeliveryOutcome = 'INVALID_PAYLOAD'
+          const outcome: FeedOutcome = 'INVALID_PAYLOAD'
           reportMeasurement('tv_webhook.accept_duration', acceptDurationMs, 'millisecond', {
             outcome,
           })

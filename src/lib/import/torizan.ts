@@ -128,7 +128,25 @@ export function parseTorizan(text: string, sourceFile: string): ParseResult {
     }
   }
 
+  distinguishRepeats(result.dividends)
+  distinguishRepeats(result.cashMovements)
   return result
+}
+
+/**
+ * Gives a row identical to an earlier one in the same statement its own hash.
+ *
+ * Equal holdings in two exempt accounts are paid the same amount on the same
+ * day, one ledger row each; sharing a hash, the second was dropped as already
+ * imported. Only the repeats change, so hashes stored before this still match.
+ */
+function distinguishRepeats(rows: { sourceRowHash: string }[]): void {
+  const seen = new Map<string, number>()
+  for (const row of rows) {
+    const nth = seen.get(row.sourceRowHash) ?? 0
+    seen.set(row.sourceRowHash, nth + 1)
+    if (nth > 0) row.sourceRowHash = rowHash([row.sourceRowHash, nth])
+  }
 }
 
 /**
@@ -145,7 +163,10 @@ function parseHoldingRow(
   const assetClass = holdingAssetClass(cols[0] ?? '')
   if (!assetClass) return // cash rows and other products
 
-  const accountType = parseAccountType(cols[1])
+  // This table alone writes 旧NISA as a bare `NISA`; the two new frames are
+  // Ｎ成長 and Ｎ積立. Unread, those holdings were left out without a word.
+  const label = toHalfWidth(cols[1] ?? '')
+  const accountType = label === 'NISA' ? 'NISA_OLD' : parseAccountType(label)
   if (!accountType) return
 
   const { name, code } = extractCode(cols[2] ?? '')

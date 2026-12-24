@@ -36,11 +36,14 @@ export function messageOf(error: unknown): string {
 export function usePlaybookAction<I, T extends object = object>(
   action: (input: I) => Promise<ActionResult<T>>,
   onDone?: (result: T) => void,
+  /** Writes sharing this run one after another, so the last one made wins. */
+  inOrder?: string,
 ) {
   const queryClient = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
   const mutation = useMutation({
     mutationFn: action,
+    scope: inOrder === undefined ? undefined : { id: inOrder },
     onMutate: () => {
       setProblem(null)
     },

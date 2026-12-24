@@ -31,7 +31,8 @@ function t(over: Partial<NormalizedTrade>): NormalizedTrade {
   const gross = quantity.mul(unitPrice)
   return {
     tradeDate: '2025-01-01',
-    settleDate: '2025-01-03',
+    // Beside the trade date unless a test says otherwise: quota goes by this one.
+    settleDate: over.tradeDate ?? '2025-01-01',
     symbol: 'TEST',
     name: 'Test',
     assetClass: 'JP_EQUITY',
@@ -205,14 +206,25 @@ describe('real portfolio', () => {
   const report = buildNisaReport(trades, engine.realized, 2026)
 
   it('has 2026 成長投資枠 exactly at the annual cap', () => {
-    // Externally verifiable: filling a frame to the yen is deliberate, and it
-    // confirms quota is counted on trade date rather than settlement date.
+    // Externally verifiable: filling a frame to the yen is deliberate.
     const growth2026 = report.annual.find(
       (left) => left.year === 2026 && left.frame === 'NISA_GROWTH',
     )!
     expect(growth2026.used.toFixed()).toBe('2400000')
     expect(growth2026.remaining.toFixed()).toBe('0')
     expect(growth2026.isMaxed).toBe(true)
+  })
+
+  it('charges a buy to the year it settles in', () => {
+    // The one buy that crosses a year end: ¥300,000, 2024-12-30 → 2025-01-08.
+    const crossing = trades.filter(
+      (trade) => trade.accountType === 'NISA_GROWTH' && trade.tradeDate.slice(0, 4) !== trade.settleDate.slice(0, 4),
+    )
+    expect(crossing).toHaveLength(1)
+    const used = (year: number) =>
+      report.annual.find((left) => left.year === year && left.frame === 'NISA_GROWTH')!.used.toFixed()
+    expect(used(2024)).toBe('1480190')
+    expect(used(2025)).toBe('2388495')
   })
 
   it('never reports usage above an annual cap', () => {

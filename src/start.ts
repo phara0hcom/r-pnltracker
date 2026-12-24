@@ -35,6 +35,7 @@ import {
   createStart,
 } from '@tanstack/react-start'
 import { SLOW_SERVER_FN_MS } from '~/lib/observability/scrub'
+import { plainError } from '~/lib/plainError'
 
 /**
  * Re-declares the protection the framework applied for us until this file existed.
@@ -117,6 +118,15 @@ const timing = createMiddleware({ type: 'function' }).server(async ({ next, serv
   }
 })
 
+/** Outermost, so everything inside it still sees and reports the real error. */
+const plainErrors = createMiddleware({ type: 'function' }).server(async ({ next }) => {
+  try {
+    return await next()
+  } catch (error) {
+    throw plainError(error)
+  }
+})
+
 export const startInstance = createStart(() => ({
   /*
    * `csrf` first: a request that fails it should be refused before anything is
@@ -125,9 +135,9 @@ export const startInstance = createStart(() => ({
   requestMiddleware: [csrf, sentryGlobalRequestMiddleware],
   /*
    * Global function middleware is *prepended* to each function's own chain, so
-   * the order is: sentry → timing → sameOrigin → authed → handler. That is what
+   * the order is: plainErrors → sentry → timing → sameOrigin → authed → handler. That is what
    * we want — the span covers the auth check and the ~75ms Neon session query,
    * which is otherwise the least visible cost in a request.
    */
-  functionMiddleware: [sentryGlobalFunctionMiddleware, timing],
+  functionMiddleware: [plainErrors, sentryGlobalFunctionMiddleware, timing],
 }))

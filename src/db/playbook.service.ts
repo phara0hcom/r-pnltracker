@@ -654,7 +654,7 @@ export async function archiveJournalEntry(userId: string, id: string): Promise<v
 
 /**
  * Removes the position and its annotations. A plan it owned outlives it, unlinked
- * and archived: left live it would go on pushing notifications about a position
+ * and archived: left live it would go on giving recommendations for a position
  * that no longer exists. The trades stay, and their memos show again.
  *
  * Its images' rows go with it by cascade, which would strand their blobs, so the
@@ -770,18 +770,32 @@ export async function setLegAnnotation(
   if (input.firstTradeId !== null && !(await ownsTrade(userId, input.firstTradeId))) {
     return fail('Those trades are no longer a position — reload and try again.')
   }
-  const id = newId('leg')
-  await db.insert(journalLegs).values({
-    id,
-    journalId,
-    userId,
-    side: input.side,
-    date: input.date,
-    firstTradeId: input.firstTradeId,
-    rating: input.rating ?? null,
-    note: input.note ?? null,
-  })
-  return { ok: true, value: id }
+  // Two quick changes to an unrated leg both find no row above. The second to
+  // arrive updates the first's rather than colliding with it.
+  const [row] = await db
+    .insert(journalLegs)
+    .values({
+      id: newId('leg'),
+      journalId,
+      userId,
+      side: input.side,
+      date: input.date,
+      firstTradeId: input.firstTradeId,
+      rating: input.rating ?? null,
+      note: input.note ?? null,
+    })
+    .onConflictDoUpdate({
+      target: [journalLegs.journalId, journalLegs.firstTradeId],
+      targetWhere: sql`first_trade_id is not null`,
+      set: {
+        ...(input.rating !== undefined && { rating: input.rating }),
+        ...(input.note !== undefined && { note: input.note }),
+        updatedAt: new Date(),
+      },
+    })
+    .returning({ id: journalLegs.id })
+  if (!row) throw new Error('failed to save leg annotation')
+  return { ok: true, value: row.id }
 }
 
 /**

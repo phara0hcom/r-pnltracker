@@ -8,10 +8,17 @@
  *
  * Every user-owned table carries `userId` even though this is a single-user
  * app: it costs nothing now and avoids a painful migration if that changes.
+ *
+ * The `check`s are a backstop under the validators and parsers, for what can
+ * never be true: a sale of zero shares, a mood of 9. A failed one is a bare
+ * database error that rolls back the whole import, so anything a file or a form
+ * can contain has to be refused before it gets here, with a message.
  */
 import { relations, sql } from 'drizzle-orm'
 import {
   boolean,
+  check,
+  customType,
   date,
   index,
   integer,
@@ -42,34 +49,8 @@ export const dividendKindEnum = pgEnum('dividend_kind', ['DIVIDEND', 'DISTRIBUTI
 export const originEnum = pgEnum('origin', ['IMPORT', 'MANUAL'])
 export const cashKindEnum = pgEnum('cash_kind', ['DEPOSIT', 'WITHDRAWAL', 'TRANSFER'])
 export const priceSourceEnum = pgEnum('price_source', ['FINNHUB', 'SCRAPE', 'MANUAL', 'STALE', 'FEED'])
-/**
- * How a webhook delivery ended.
- *
- * `STORED` covers a bar that landed, whether or not its close was publishable —
- * a fund has no quotable price and a replayed bar is refused, and neither is a
- * failure of the delivery.
- */
-export const feedDeliveryOutcomeEnum = pgEnum('feed_delivery_outcome', [
-  'STORED',
-  'UNKNOWN_TICKER',
-  'INVALID_PAYLOAD',
-])
 /** How the exit-rule trailing stop is computed once Target 1 is taken. */
 export const trailingMethodEnum = pgEnum('trailing_method', ['ATR', 'SMA10', 'SMA20'])
-/** Mirrors `ExitActionKind` in `lib/exit/types.ts` — kept in sync by hand, like the enum above. */
-export const exitActionKindEnum = pgEnum('exit_action_kind', [
-  'HOLD',
-  'TAKE_PARTIAL',
-  'MOVE_TO_BREAKEVEN',
-  'TRAIL_ACTIVE',
-  'STOPPED_OUT',
-  'STOPPED_OUT_GAP',
-  'TIME_STOP',
-  'DATA_STALE',
-  'AWAITING_FEED',
-  'POSITION_CLOSED',
-  'PLAN_SUPERSEDED',
-])
 
 /** Mirror `JournalKind`, `LegSide` and `ImagePhase` in `lib/playbook/types.ts`, by hand. */
 export const journalKindEnum = pgEnum('journal_kind', ['REAL', 'PAPER'])
@@ -78,6 +59,9 @@ export const journalImagePhaseEnum = pgEnum('journal_image_phase', ['PLAN', 'ENT
 
 /** Monetary/quantity precision: 24 digits total, 8 decimal places. */
 const money = (name: string) => numeric(name, { precision: 24, scale: 8 })
+
+/** Raw bytes; Postgres compresses a long value by itself. */
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' })
 
 // ── Better Auth tables ──────────────────────────────────────────────────────
 // Shapes are dictated by Better Auth's Drizzle adapter — regenerate with its
@@ -252,11 +236,17 @@ export const trades = pgTable(
     // The idempotency guarantee: the DB, not the app, is the final arbiter.
     uniqueIndex('trades_user_hash_uq').on(table.userId, table.sourceRowHash),
     index('trades_user_trade_date_idx').on(table.userId, table.tradeDate),
-    index('trades_user_settle_date_idx').on(table.userId, table.settleDate),
     // The engine walks pools keyed by (instrument, account) in date order.
     index('trades_pool_idx').on(table.userId, table.instrumentId, table.accountType, table.tradeDate),
     // Every read path filters out tombstones.
     index('trades_active_idx').on(table.userId, table.deletedAt),
+    check('trades_quantity_positive', sql`${table.quantity} > 0`),
+    // Zero is allowed: shares can be allotted for nothing.
+    check('trades_unit_price_not_negative', sql`${table.unitPrice} >= 0`),
+    check('trades_fx_rate_valid', sql`${table.fxRate} > 0 and (${table.currency} <> 'JPY' or ${table.fxRate} = 1)`),
+    // 受渡日 decides the tax year and the NISA frame.
+    check('trades_settle_not_before_trade', sql`${table.settleDate} >= ${table.tradeDate}`),
+    check('trades_motivation_range', sql`${table.motivation} between 1 and 5`),
   ],
 )
 
@@ -284,6 +274,15 @@ export const dividends = pgTable(
     netAmount: money('net_amount').notNull(),
     currency: currencyEnum('currency').notNull().default('JPY'),
 
+    /**
+     * For a payout in dollars: the bank's TTB for the pay date, and the
+     * withholding in yen at it. Null on a yen payout, and on a dollar one whose
+     * rate has not been fetched yet — see `dividendRates.service.ts`.
+     */
+    fxRate: money('fx_rate'),
+    incomeTaxJpy: money('income_tax_jpy'),
+    localTaxJpy: money('local_tax_jpy'),
+
     isTaxable: boolean('is_taxable').notNull(),
     /** False when the account was inferred (paid after the position closed). */
     attributionConfident: boolean('attribution_confident').notNull().default(true),
@@ -295,6 +294,7 @@ export const dividends = pgTable(
   (table) => [
     uniqueIndex('dividends_user_hash_uq').on(table.userId, table.sourceRowHash),
     index('dividends_user_pay_date_idx').on(table.userId, table.payDate),
+    check('dividends_fx_rate_positive', sql`${table.fxRate} > 0`),
   ],
 )
 
@@ -317,7 +317,6 @@ export const cashMovements = pgTable(
   },
   (table) => [
     uniqueIndex('cash_user_hash_uq').on(table.userId, table.sourceRowHash),
-    index('cash_user_date_idx').on(table.userId, table.date),
   ],
 )
 
@@ -335,6 +334,7 @@ export const positionSnapshots = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
+    /** Null when no imported trade matches the name the statement prints. */
     instrumentId: text('instrument_id').references(() => instruments.id),
     asOf: date('as_of').notNull(),
     symbol: varchar('symbol', { length: 128 }).notNull(),
@@ -344,7 +344,6 @@ export const positionSnapshots = pgTable(
   },
   (table) => [
     uniqueIndex('snapshot_uq').on(table.userId, table.asOf, table.symbol, table.accountType),
-    index('snapshot_user_asof_idx').on(table.userId, table.asOf),
   ],
 )
 
@@ -370,7 +369,9 @@ export const priceCache = pgTable(
     source: priceSourceEnum('source').notNull(),
     fetchedAt: timestamp('fetched_at').notNull().defaultNow(),
   },
-  (table) => [index('price_cache_fetched_idx').on(table.fetchedAt)],
+  (table) => [
+    check('price_cache_price_positive', sql`${table.price} > 0`),
+  ],
 )
 
 /**
@@ -396,7 +397,10 @@ export const priceOverrides = pgTable(
     currency: currencyEnum('currency').notNull(),
     setAt: timestamp('set_at').notNull().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.userId, table.instrumentId] })],
+  (table) => [
+    primaryKey({ columns: [table.userId, table.instrumentId] }),
+    check('price_overrides_price_positive', sql`${table.price} > 0`),
+  ],
 )
 
 export const fxRates = pgTable(
@@ -408,7 +412,10 @@ export const fxRates = pgTable(
     asOf: timestamp('as_of').notNull(),
     fetchedAt: timestamp('fetched_at').notNull().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.base, table.quote] })],
+  (table) => [
+    primaryKey({ columns: [table.base, table.quote] }),
+    check('fx_rates_rate_positive', sql`${table.rate} > 0`),
+  ],
 )
 
 // ── Journal ─────────────────────────────────────────────────────────────────
@@ -436,11 +443,38 @@ export const notes = pgTable(
   (table) => [
     // One note per day keeps the calendar unambiguous.
     uniqueIndex('notes_user_date_uq').on(table.userId, table.date),
-    index('notes_user_date_idx').on(table.userId, table.date),
+    check('notes_mood_range', sql`${table.mood} between 1 and 5`),
+    check('notes_motivation_range', sql`${table.motivation} between 1 and 5`),
   ],
 )
 
 // ── Import audit ────────────────────────────────────────────────────────────
+
+/**
+ * Every CSV imported, byte for byte, kept until the owner deletes it.
+ *
+ * What the parsers did not read is only here: a fault in one is found months
+ * later, when Rakuten may no longer offer the same export. In Postgres rather
+ * than Blob so a file is saved in the import's own transaction, and because the
+ * lot is a few MB a year. `content` is never selected to list them.
+ */
+export const importFiles = pgTable(
+  'import_files',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** Of the bytes: the same export uploaded twice, under any name, is one file. */
+    sha256: varchar('sha256', { length: 64 }).notNull(),
+    filename: text('filename').notNull(),
+    fileType: varchar('file_type', { length: 16 }).notNull(),
+    size: integer('size').notNull(),
+    content: bytea('content').notNull(),
+    savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('import_files_user_sha_uq').on(table.userId, table.sha256)],
+)
 
 export const importBatches = pgTable('import_batches', {
   id: text('id').primaryKey(),
@@ -449,6 +483,8 @@ export const importBatches = pgTable('import_batches', {
     .references(() => user.id, { onDelete: 'cascade' }),
   filename: text('filename').notNull(),
   fileType: varchar('file_type', { length: 16 }).notNull(),
+  /** Null for an import from before files were kept, or once its file is deleted. */
+  fileId: text('file_id').references(() => importFiles.id, { onDelete: 'set null' }),
   rowsParsed: integer('rows_parsed').notNull().default(0),
   rowsInserted: integer('rows_inserted').notNull().default(0),
   rowsSkipped: integer('rows_skipped').notNull().default(0),
@@ -548,6 +584,10 @@ export const exitRules = pgTable(
     // archived with it, never replaced.
     uniqueIndex('exit_rules_journal_uq').on(table.journalId),
     index('exit_rules_user_idx').on(table.userId, table.archivedAt),
+    check(
+      'exit_rules_entry_facts_positive',
+      sql`${table.entryPrice} > 0 and ${table.totalShares} > 0 and ${table.supportLevel} > 0 and ${table.lotSize} > 0`,
+    ),
   ],
 )
 
@@ -599,61 +639,6 @@ export const exitFeedBars = pgTable(
     primaryKey({ columns: [table.instrumentId, table.tradingDay] }),
     index('exit_feed_day_idx').on(table.tradingDay),
   ],
-)
-
-/**
- * One row per webhook delivery that got past the secret.
- *
- * The feed is invisible by design — TradingView reports a delivery failure as a
- * status code and nothing else, and the endpoint answers a machine, so there is
- * no screen where a slow or refused call would otherwise show up. This is that
- * screen's data: when the call arrived, how long the server spent on it, and
- * whether the bar was actually stored. The question it exists to answer is the
- * one that cannot be answered from `exit_feed_bars` alone — whether a delivery
- * was *processed* and merely answered too late for TradingView to wait.
- *
- * Unscoped by user, like the bars and prices it describes.
- *
- * **Only authenticated deliveries are recorded.** A wrong secret is answered
- * with a 404 and no write at all: this table is reachable from an endpoint
- * anyone can POST to, and logging rejected probes would let one fill it.
- */
-export const exitFeedDeliveries = pgTable(
-  'exit_feed_deliveries',
-  {
-    id: text('id').primaryKey(),
-    /** When the handler took the request, from the server's own clock. */
-    receivedAt: timestamp('received_at').notNull(),
-    /**
-     * Server-side handling time: the work, measured to just before this row is
-     * written. It excludes writing the row itself, which is the cost of
-     * observing rather than of the delivery, and it cannot include the response
-     * travelling back — no server can measure that.
-     */
-    durationMs: integer('duration_ms').notNull(),
-    outcome: feedDeliveryOutcomeEnum('outcome').notNull(),
-    /** The HTTP status actually returned, so a 4xx is visible as such. */
-    status: smallint('status').notNull(),
-
-    /** As sent. Kept even when it matches no instrument — that is the finding. */
-    ticker: varchar('ticker', { length: 128 }),
-    exchange: varchar('exchange', { length: 32 }),
-    instrumentId: text('instrument_id').references(() => instruments.id, {
-      onDelete: 'set null',
-    }),
-    tradingDay: date('trading_day'),
-    /** Plans whose entry ATR this bar completed; null when nothing was stored. */
-    backfilled: integer('backfilled'),
-    /** Whether the close became the instrument's current price. */
-    priced: boolean('priced'),
-    /**
-     * Why a payload was refused, or why a stored bar's close was not published.
-     * The second case used to reach the console only, where nobody was looking.
-     */
-    detail: text('detail'),
-  },
-  // Every read of this table is "the most recent deliveries", newest first.
-  (table) => [index('exit_feed_deliveries_received_idx').on(table.receivedAt)],
 )
 
 /**
@@ -760,6 +745,8 @@ export const journalEntries = pgTable(
       .where(sql`anchor_trade_id is not null and archived_at is null`),
     index('journal_entries_user_idx').on(table.userId, table.archivedAt),
     index('journal_entries_setup_idx').on(table.setupId),
+    check('journal_entries_account_matches_kind', sql`(${table.kind} = 'PAPER') = (${table.accountType} is null)`),
+    check('journal_entries_risk_rating_range', sql`${table.riskRatingOverride} between 1 and 10`),
   ],
 )
 
@@ -798,6 +785,8 @@ export const journalLegs = pgTable(
       .on(table.journalId, table.firstTradeId)
       .where(sql`first_trade_id is not null`),
     index('journal_legs_journal_idx').on(table.journalId),
+    check('journal_legs_rating_range', sql`${table.rating} between 1 and 10`),
+    check('journal_legs_fill_positive', sql`${table.price} > 0 and ${table.quantity} > 0`),
   ],
 )
 
@@ -828,58 +817,6 @@ export const journalImages = pgTable(
   },
   (table) => [index('journal_images_journal_idx').on(table.journalId, table.phase, table.position)],
 )
-
-// ── Push notifications ──────────────────────────────────────────────────────
-
-/**
- * One row per subscribed browser.
- *
- * Primary-keyed by the endpoint itself rather than a synthetic id: the Push
- * API already hands out a globally unique URL per subscription, and nothing
- * ever needs to reference a subscription by anything else. Multiple rows
- * share a `userId` when the same person subscribes from more than one device.
- */
-export const pushSubscriptions = pgTable(
-  'push_subscriptions',
-  {
-    endpoint: text('endpoint').primaryKey(),
-    userId: text('user_id')
-      .notNull()
-      .references(() => user.id, { onDelete: 'cascade' }),
-    p256dh: text('p256dh').notNull(),
-    auth: text('auth').notNull(),
-    /** Informational only — lets a future screen show "iPhone", "Chrome" etc. */
-    userAgent: text('user_agent'),
-    createdAt: timestamp('created_at').notNull().defaultNow(),
-  },
-  (table) => [index('push_subscriptions_user_idx').on(table.userId)],
-)
-
-/**
- * The action kind an exit plan last had a push sent for.
- *
- * Deliberately its own table rather than a column on `exitRules`: that
- * table's own header says every column there is a locked entry fact, edited
- * only through the deliberate typo-correction path in `updateExitRule`. This
- * value is the opposite of that — expected to change on nearly every webhook
- * delivery for every open plan — and keeping it structurally apart means
- * nothing in `lib/exit/rules.ts`'s `assess()` input path can ever join to it
- * by accident, which is what the framework's "replayed, never re-read" rule
- * for path-dependent state depends on. An absent row means "never evaluated",
- * the honest state for a plan created before this shipped or whose first bar
- * has not landed — a nullable sentinel column would express the same fact
- * less directly.
- */
-export const exitActionState = pgTable('exit_action_state', {
-  exitRuleId: text('exit_rule_id')
-    .primaryKey()
-    .references(() => exitRules.id, { onDelete: 'cascade' }),
-  userId: text('user_id')
-    .notNull()
-    .references(() => user.id, { onDelete: 'cascade' }),
-  lastActionKind: exitActionKindEnum('last_action_kind').notNull(),
-  updatedAt: timestamp('updated_at').notNull().defaultNow(),
-})
 
 // ── Relations ───────────────────────────────────────────────────────────────
 
@@ -929,7 +866,4 @@ export type DbPriceOverride = typeof priceOverrides.$inferSelect
 export type DbExitRule = typeof exitRules.$inferSelect
 export type NewDbExitRule = typeof exitRules.$inferInsert
 export type DbExitFeedBar = typeof exitFeedBars.$inferSelect
-export type DbExitFeedDelivery = typeof exitFeedDeliveries.$inferSelect
 export type DbExitSettings = typeof exitSettings.$inferSelect
-export type DbPushSubscription = typeof pushSubscriptions.$inferSelect
-export type DbExitActionState = typeof exitActionState.$inferSelect

@@ -20,6 +20,7 @@ import Decimal from 'decimal.js'
 import { z } from 'zod'
 import { canonicalSymbol } from '../domain/instruments'
 import { ONE, ZERO, type AssetClass, type NormalizedTrade } from '../domain/types'
+import { isTradingDay } from '../exit/calendar'
 import { rowHash, toYen } from '../import/util'
 import { storedPrice } from '../prices/quoteUnit'
 
@@ -125,10 +126,19 @@ export const manualTradeSchema = z
 export type ManualTradeInput = z.input<typeof manualTradeSchema>
 export type ManualTradeParsed = z.output<typeof manualTradeSchema>
 
-/** Trade date + 2 calendar days, matching typical T+2 settlement. */
+/**
+ * T+2 in Tokyo business days, which is how Rakuten settles both markets.
+ *
+ * Not calendar days: the settlement date decides the tax year and the NISA
+ * frame, and a sale on 29 December settles in January.
+ */
 function defaultSettleDate(tradeDate: string): string {
   const d = new Date(`${tradeDate}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + 2)
+  let left = 2
+  while (left > 0) {
+    d.setUTCDate(d.getUTCDate() + 1)
+    if (isTradingDay(d.toISOString().slice(0, 10), 'JP')) left--
+  }
   return d.toISOString().slice(0, 10)
 }
 
@@ -146,7 +156,10 @@ export function buildManualTrade(
   seq = 0,
 ): NormalizedTrade {
   const assetClass: AssetClass = input.assetClass
-  const symbol = canonicalSymbol(input.symbol.trim())
+  // A fund's symbol is its name; a ticker is upper case, and `aapl` beside AAPL
+  // would be a second instrument with a pool of its own.
+  const typed = input.symbol.trim()
+  const symbol = canonicalSymbol(assetClass === 'FUND' ? typed : typed.toUpperCase())
   const isUsd = assetClass === 'US_EQUITY'
   const displayName = input.name?.trim() ?? ''
 
@@ -216,8 +229,23 @@ export function applyTradeEdit(
   input: ManualTradeParsed,
 ): NormalizedTrade {
   const rebuilt = buildManualTrade(input)
+  const sameMoney =
+    rebuilt.side === existing.side &&
+    rebuilt.assetClass === existing.assetClass &&
+    (['quantity', 'unitPrice', 'fee', 'feeTax', 'otherCost', 'fxRate'] as const).every((field) =>
+      rebuilt[field].eq(existing[field]),
+    )
   return {
     ...rebuilt,
+    // Rakuten's own amounts, which quantity × price misses by a yen or two on
+    // funds and US trades. Correcting a date is no reason to replace them.
+    ...(sameMoney
+      ? {
+          grossAmount: existing.grossAmount,
+          netAmount: existing.netAmount,
+          netAmountJpy: existing.netAmountJpy,
+        }
+      : {}),
     sourceRowHash: existing.sourceRowHash,
     sourceFile: existing.sourceFile,
   }

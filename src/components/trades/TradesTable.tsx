@@ -99,6 +99,8 @@ const DEFAULT_WIDTHS: ColumnWidths = {
 
 interface Props {
   rows: TradeRow[]
+  /** Shown in place of the rows when there are none; the toolbar and Undo stay. */
+  empty: string
   /** Column keys an active filter has pinned to a single value — see the route. */
   redundant: readonly string[]
   /**
@@ -118,6 +120,7 @@ interface Props {
 
 export function TradesTable({
   rows,
+  empty,
   redundant,
   filters,
   activeFilters,
@@ -178,8 +181,10 @@ export function TradesTable({
   }
 
   const del = useMutation({
-    mutationFn: (id: string) => removeTrade({ data: { id } }),
-    onSuccess: () => {
+    mutationFn: (row: TradeRow) => removeTrade({ data: { id: row.id } }),
+    // Only once it is: said beforehand, a failed delete still read "Deleted".
+    onSuccess: (_result, row) => {
+      setJustDeleted(row)
       onDeleted()
     },
   })
@@ -198,8 +203,7 @@ export function TradesTable({
   const deleteMutate = del.mutate
   const onDelete = useCallback(
     (row: TradeRow) => {
-      setJustDeleted(row)
-      deleteMutate(row.id)
+      deleteMutate(row)
     },
     [deleteMutate],
   )
@@ -230,7 +234,7 @@ export function TradesTable({
             onReveal={onReveal}
             onEdit={onEdit}
             onDelete={onDelete}
-            deletingId={del.isPending ? del.variables : undefined}
+            deletingId={del.isPending ? del.variables.id : undefined}
           />
         ),
       ),
@@ -242,6 +246,11 @@ export function TradesTable({
 
   return (
     <>
+      {del.isError || undo.isError ? (
+        <div className={styles.undoBar} role="alert">
+          {del.isError ? 'That trade could not be deleted.' : 'That trade could not be restored.'} Try again.
+        </div>
+      ) : null}
       {justDeleted ? (
         <div className={styles.undoBar} role="status">
           <span>
@@ -302,7 +311,8 @@ export function TradesTable({
         </Popover.Portal>
       </Popover.Root>
 
-      <div className={styles.wrap}>
+      {rows.length === 0 ? <p className={styles.empty}>{empty}</p> : null}
+      <div className={styles.wrap} hidden={rows.length === 0}>
         {/* `table-layout: fixed` plus a colgroup is what makes the widths
             authoritative and lets overflowing text ellipsize instead of
             stretching the column. */}

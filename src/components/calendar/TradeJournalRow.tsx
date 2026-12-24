@@ -16,6 +16,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { MOTIVATION_LABELS } from './MoodFace'
 import { ScoreGroup } from './ScoreGroup'
+import { useTradeDraft } from './tradeDrafts'
 import styles from './TradeJournalRow.module.scss'
 import { AccountDot } from '~/components/AccountDot'
 import { ACCOUNT_LABEL, moneySigned, pctSigned, qty, tone, yen, yenSigned } from '~/components/format'
@@ -143,7 +144,9 @@ function useTradeJournal(trade: CalendarTrade) {
   if (trade.memo !== seenMemo) {
     setSeenMemo(trade.memo)
     setSavedMemo(trade.memo ?? '')
-    if (!open) setMemo(trade.memo ?? '')
+    // An open editor nobody has typed in holds the old text, and saving only the
+    // motivation from it would write that back over the new note.
+    if (!open || memo.trim() === savedMemo.trim()) setMemo(trade.memo ?? '')
   }
 
   const hasJournal = Boolean(savedMemo) || savedMotivation != null
@@ -187,18 +190,25 @@ function useTradeJournal(trade: CalendarTrade) {
       if (!previous) return
       setSavedMemo(previous.memo ?? '')
       setSavedMotivation(previous.motivation)
-      setMemo(previous.memo ?? '')
-      setMotivation(previous.motivation)
+      // What was typed stays in the editor, open again, to be sent once more.
+      setOpen(true)
       patchCache(previous)
     },
-    // The note is its leg's too, and a cached position page would otherwise show
-    // the old text for 5 minutes — and save over this one if edited.
+    // Trades shows the same note, and so does its leg's position page: cached,
+    // either would show the old text for 5 minutes — and save over this one if edited.
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ['calendar'] }),
+        queryClient.invalidateQueries({ queryKey: ['trades'] }),
         trade.journalId ? queryClient.invalidateQueries({ queryKey: ['playbook'] }) : null,
       ]),
   })
+
+  const commit = () => {
+    save.mutate({ memo: memo.trim() || null, motivation })
+    setOpen(false)
+  }
+  useTradeDraft(trade.id, open && dirty, commit)
 
   return {
     memo,
@@ -215,10 +225,7 @@ function useTradeJournal(trade: CalendarTrade) {
       setOpen(true)
     },
     /** Save and collapse. */
-    commit: () => {
-      save.mutate({ memo: memo.trim() || null, motivation })
-      setOpen(false)
-    },
+    commit,
     /** Discard edits and collapse. Never writes. */
     cancel: () => {
       setMemo(savedMemo)
@@ -247,11 +254,6 @@ const noteLabel = (trade: CalendarTrade, journal: Journal) =>
 function SavedNote({ journal }: { journal: Journal }) {
   return (
     <>
-      {journal.failed ? (
-        <p className={styles.failed} role="alert">
-          Could not save that note — it has been put back as it was.
-        </p>
-      ) : null}
       {journal.hasJournal ? (
         <button type="button" className={styles.saved} onClick={journal.openEditor}>
           {journal.savedMotivation != null ? (
@@ -268,7 +270,25 @@ function SavedNote({ journal }: { journal: Journal }) {
 
 function Editor({ trade, journal }: { trade: CalendarTrade; journal: Journal }) {
   return (
-    <div className={styles.editor}>
+    // Keys reach here from the scores as well as the note.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div
+      className={styles.editor}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault()
+          // The day dialog binds the same chord on its content element. Without
+          // this the event bubbles on and saves the whole day as well.
+          event.stopPropagation()
+          journal.commit()
+        }
+      }}
+    >
+      {journal.failed ? (
+        <p className={styles.failed} role="alert">
+          Could not save that note. It is as you left it — try again.
+        </p>
+      ) : null}
       <ScoreGroup
         legend="Motivation for this trade"
         labels={MOTIVATION_LABELS}
@@ -287,16 +307,7 @@ function Editor({ trade, journal }: { trade: CalendarTrade; journal: Journal }) 
           onChange={(event) => {
             journal.setMemo(event.target.value)
           }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault()
-              // The day dialog binds the same chord on its content element.
-              // Without this the event bubbles on, saving a blank day-level
-              // note and closing the dialog out from under this trade.
-              event.stopPropagation()
-              journal.commit()
-            }
-          }}
+          maxLength={2000}
         />
       </label>
 

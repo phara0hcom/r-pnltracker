@@ -241,3 +241,13 @@ describe('real portfolio', () => {
     expect(total.toFixed()).toBe(s.netPnl.toFixed())
   })
 })
+
+describe('a day with several closes', () => {
+  it('gives the same drawdown and streaks whatever order they are stored in', () => {
+    const forward = computeStats(engine.realized)
+    const backward = computeStats([...engine.realized].reverse())
+    expect(backward.maxDrawdown.toFixed()).toBe(forward.maxDrawdown.toFixed())
+    expect(backward.longestLossStreak).toBe(forward.longestLossStreak)
+    expect(backward.longestWinStreak).toBe(forward.longestWinStreak)
+  })
+})

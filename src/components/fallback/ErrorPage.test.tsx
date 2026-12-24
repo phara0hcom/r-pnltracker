@@ -63,7 +63,7 @@ describe('ErrorPage', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).not.toBeNull()
   })
 
-  it('leaves any other failure to say what it was', () => {
+  it('says what any other failure was, and leaves trying again to the owner', () => {
     render(<ErrorPage error={new Error('Engine failed')} />)
 
     act(() => {
@@ -71,7 +71,7 @@ describe('ErrorPage', () => {
     })
 
     expect(screen.getByText('Engine failed')).not.toBeNull()
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeNull()
     expect(reloadScreen).not.toHaveBeenCalled()
   })
 })

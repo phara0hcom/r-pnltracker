@@ -83,13 +83,14 @@ export interface NisaReport {
 const yearOf = (iso: string): number => Number(iso.slice(0, 4))
 
 /**
- * Quota is consumed on 約定日 (trade date), not settlement.
+ * Quota belongs to the year a buy *settles* in (受渡日), not the year it trades.
  *
- * Confirmed by the data: totalling 2026 成長投資枠 purchases on a trade-date
- * basis gives exactly ¥2,400,000 — the annual cap to the yen. A settlement-date
- * basis would not land on the cap, and filling a frame exactly is deliberate.
+ * Rakuten's year-end notices say so: a buy that trades in December and settles
+ * in January is charged to the new year's frame. One fund buy here did exactly
+ * that — traded 2024-12-30, settled 2025-01-08 — and counting it by 約定日 left
+ * 2025 showing ¥300,000 more room than there was.
  */
-const quotaDate = (t: NormalizedTrade): string => t.tradeDate
+const quotaDate = (t: NormalizedTrade): string => t.settleDate
 
 /**
  * Acquisition cost that a purchase charges against the frame.
@@ -168,7 +169,7 @@ export function lifetimeUsage(
 
   for (const close of realized) {
     if (!isNewNisa(close.accountType)) continue
-    const soldYear = yearOf(close.tradeDate)
+    const soldYear = yearOf(close.settleDate)
     if (soldYear > asOfYear) continue
     if (soldYear < asOfYear) {
       // Sold in an earlier year — the quota came back that January.
