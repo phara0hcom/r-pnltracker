@@ -135,7 +135,7 @@ for this plan, and Target 1 can be typed by hand. Opening a position on a pool
 whose old plan's position is over archives that plan in the same transaction; a
 plan still describing an open position refuses the new one.
 
-A plan from before the Playbook has no position. It goes on evaluating and pushing
+A plan from before the Playbook has no position. It goes on evaluating
 regardless, and the Playbook offers **File N existing exit plans**, which gives
 each one a position anchored to its streak; one with no streak to file under is
 listed there to archive. An archived plan's streak appears under *From a past
@@ -461,7 +461,6 @@ a zero-share sale.
 | `src/components/exits/ExitSettingsForm.tsx`, `WebhookWarning.tsx` | The settings form, and the warning on an unusable secret |
 | `src/components/playbook/LivePlanFigures.tsx` | One plan's levels and facts in full, read-only |
 | `src/components/playbook/OpenPositionDialog.tsx`, `PositionDialogs.tsx` | Opening a plan with its position, and correcting one |
-| `src/sw/sw.ts` | Shows a push, and sends a click to the plan's position |
 
 `src/lib/exit/` is pure and DB-free like the rest of `lib/`, so the whole rule
 set is tested against handmade bar sequences with no database and no network —

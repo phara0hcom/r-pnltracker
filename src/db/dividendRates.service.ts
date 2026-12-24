@@ -35,22 +35,23 @@ export async function fillDividendRates(userId: string): Promise<number> {
       ),
     )
 
-  const rates = new Map<string, string | null>()
-  let unfilled = 0
+  const rates = new Map<string, string>()
+  let filled = 0
   for (const row of missing) {
-    if (!rates.has(row.payDate)) rates.set(row.payDate, await fetchUsdTtb(row.payDate))
-    const rate = rates.get(row.payDate)
-    if (!rate) {
-      unfilled++
-      continue
-    }
+    const rate = rates.get(row.payDate) ?? (await fetchUsdTtb(row.payDate))
+    // The site is down or has changed, so the other dates would fail too, each
+    // after its own timeout with the owner waiting on the import.
+    if (!rate) break
+    rates.set(row.payDate, rate)
     const tax = withholdingInYen(dec(row.grossAmount), dec(rate), row.isTaxable)
     await db
       .update(dividends)
       .set({ fxRate: rate, incomeTaxJpy: num(tax.incomeTax), localTaxJpy: num(tax.localTax) })
       .where(and(eq(dividends.id, row.id), eq(dividends.userId, userId)))
+    filled++
   }
 
+  const unfilled = missing.length - filled
   if (unfilled > 0) {
     reportWarning('dividend exchange rate unavailable', { payouts: unfilled }, ['dividend-fx-unavailable'])
   }

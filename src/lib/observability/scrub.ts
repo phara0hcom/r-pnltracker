@@ -274,8 +274,11 @@ export function scrubBreadcrumb(crumb: Breadcrumb): Breadcrumb {
   }
 
   if (scrubbed.data) {
-    const url = scrubUrl(scrubbed.data.url)
-    scrubbed.data = url === undefined ? scrubbed.data : { ...scrubbed.data, url }
+    // A console breadcrumb carries the logged values again, raw, beside the
+    // message they were joined into — an error object with its query among them.
+    const { arguments: _arguments, ...data } = scrubbed.data
+    const url = scrubUrl(data.url)
+    scrubbed.data = url === undefined ? data : { ...data, url }
   }
 
   return scrubbed

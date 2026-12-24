@@ -291,11 +291,6 @@ export const commitFiles = createServerFn({ method: 'POST' })
       })
     }
 
-    // The rows are in; a rate that cannot be had is retried on the next import.
-    await fillDividendRates(context.userId).catch((error: unknown) => {
-      reportError(error, { phase: 'dividend-rates' })
-    })
-
     // After every file, so a row added by any of them has its time — and after
     // the carry-over a regrouping makes, so a time typed here wins over it.
     const times = new Map<string, Date | null>()
@@ -318,6 +313,11 @@ export const commitFiles = createServerFn({ method: 'POST' })
     const positionsToLink = await linkablePositions(context.userId).catch((error: unknown) => {
       reportError(error, { phase: 'linkable-positions' })
       return 0
+    })
+    // Last, because it waits on a bank's website: everything the owner entered is
+    // saved by now. A rate that cannot be had is retried on the next import.
+    await fillDividendRates(context.userId).catch((error: unknown) => {
+      reportError(error, { phase: 'dividend-rates' })
     })
     return { files: out, orderProblems, positionsToLink }
   })

@@ -460,3 +460,48 @@ describe.skipIf(!containerAvailable)('a payout from something never traded', () 
     expect(fetchUsdTtb).toHaveBeenCalledTimes(2)
   })
 })
+
+describe.skipIf(!containerAvailable)('a statement imported before its trades', () => {
+  const sjis = (lines: string[]) => Uint8Array.from(iconv.encode(lines.join('\r\n'), 'Shift_JIS'))
+  const statement = () =>
+    sjis([
+      '"取引明細（金銭及び有価証券の推移）"',
+      '"受渡年月日","約定年月日","通貨名","取引","商品","摘要・銘柄名","数量","単位","単価","通貨","お預り金の減少","お預り金の増加"',
+      '"2026/06/08","","【円】","配当金","","みずほフィナンシャルＧ","","","","","","14,500"',
+    ])
+  const trades = () =>
+    sjis([
+      '約定日,受渡日,銘柄コード,銘柄名,市場名称,口座区分,取引区分,売買区分,信用区分,弁済期限,' +
+        '数量［株］,単価［円］,手数料［円］,税金等［円］,諸費用［円］,税区分,受渡金額［円］,建約定日,' +
+        '建単価［円］,建手数料［円］,建手数料消費税［円］,金利（支払）〔円〕,金利（受取）〔円〕,' +
+        '逆日歩／特別空売り料（支払）〔円〕,逆日歩（受取）〔円〕,貸株料,事務管理費〔円〕（税抜）,' +
+        '名義書換料〔円〕（税抜）',
+      '"2026/1/15","2026/1/19","8411","みずほフィナンシャルG","東証","NISA成長投資枠","現物","買付","-","-",' +
+        '"200","5000","0","0","0","-","1,000,000","-","0.0","0","0","0","0","0","0","0","0","0"',
+    ])
+
+  it('has its dividend put right when the trades arrive', async () => {
+    const stored = async () =>
+      (
+        await sql!.query<Record<string, unknown>>(
+          `select i.symbol, d.account_type, d.is_taxable, d.gross_amount, d.income_tax, d.attribution_confident
+             from dividends d join instruments i on i.id = d.instrument_id`,
+        )
+      ).rows
+
+    await imports!.commitImport(USER, '20260630_torizan.csv', statement())
+    expect(await stored()).toMatchObject([{ is_taxable: true, attribution_confident: false }])
+
+    await imports!.commitImport(USER, 'tradehistory(JP)_20260701.csv', trades())
+    expect(await stored()).toMatchObject([
+      {
+        symbol: '8411',
+        account_type: 'NISA_GROWTH',
+        is_taxable: false,
+        gross_amount: '14500.00000000',
+        income_tax: '0.00000000',
+        attribution_confident: true,
+      },
+    ])
+  })
+})

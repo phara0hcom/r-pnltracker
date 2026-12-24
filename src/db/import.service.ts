@@ -30,6 +30,7 @@ import {
   fromTradeRow,
   idFor,
   toCashRow,
+  fromDividendRow,
   toDividendRow,
   toInstrumentRow,
   toSnapshotRow,
@@ -155,6 +156,88 @@ async function existingRows(userId: string): Promise<{
       }),
     })),
     dividends: new Set(dividendRows.map((row) => row.h)),
+  }
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** Every stored trade, as the attribution of a dividend needs them. */
+async function tradeHistory(tx: Tx, userId: string) {
+  const rows = await tx
+    .select({ trade: trades, instrument: instruments })
+    .from(trades)
+    .innerJoin(instruments, eq(trades.instrumentId, instruments.id))
+    .where(and(eq(trades.userId, userId), isNull(trades.deletedAt)))
+  return rows.map((row) =>
+    fromTradeRow(row.trade, {
+      symbol: row.instrument.symbol,
+      name: row.instrument.name,
+      assetClass: row.instrument.assetClass,
+    }),
+  )
+}
+
+/**
+ * Works out again which account earned the dividends whose account was guessed.
+ *
+ * A statement imported before the trades it pays on names its shares only by
+ * display name, so its payouts are filed under that name and as taxable. Their
+ * hashes are stored from then on, so importing the statement again skips them:
+ * the arrival of the trades is the one chance to put them right.
+ */
+async function reattributeDividends(tx: Tx, userId: string): Promise<void> {
+  const stored = await tx
+    .select({ payout: dividends, instrument: instruments })
+    .from(dividends)
+    .innerJoin(instruments, eq(dividends.instrumentId, instruments.id))
+    .where(eq(dividends.userId, userId))
+
+  // Whole groups: payments of one instrument on one day are shared out together.
+  const groupOf = (row: (typeof stored)[number]) => `${row.instrument.id}|${row.payout.payDate}`
+  const guessed = new Set(stored.filter((row) => !row.payout.attributionConfident).map(groupOf))
+  const rows = stored.filter((row) => guessed.has(groupOf(row)))
+  if (rows.length === 0) return
+
+  const history = await tradeHistory(tx, userId)
+  const traded = new Set(history.map((trade) => trade.symbol))
+  const byHash = new Map(rows.map((row) => [row.payout.sourceRowHash, row.payout]))
+  const attributed = attributeDividends(
+    rows.map(({ payout, instrument }) => ({
+      ...fromDividendRow(payout),
+      // By name, as the statement gave it: that is what resolves to a trade.
+      symbol: instrument.name,
+      name: instrument.name,
+    })),
+    history,
+  )
+
+  for (const payout of attributed) {
+    const before = byHash.get(payout.sourceRowHash)
+    if (!before || !traded.has(payout.symbol)) continue
+    const row = toDividendRow(userId, payout)
+    if (
+      row.instrumentId === before.instrumentId &&
+      row.accountType === before.accountType &&
+      row.attributionConfident === before.attributionConfident
+    ) {
+      continue
+    }
+    await tx
+      .update(dividends)
+      .set({
+        instrumentId: row.instrumentId,
+        accountType: row.accountType,
+        grossAmount: row.grossAmount,
+        incomeTax: row.incomeTax,
+        localTax: row.localTax,
+        isTaxable: row.isTaxable,
+        attributionConfident: row.attributionConfident,
+        // Worked out from the old gross and account; filled in again afterwards.
+        fxRate: null,
+        incomeTaxJpy: null,
+        localTaxJpy: null,
+      })
+      .where(and(eq(dividends.userId, userId), eq(dividends.id, before.id)))
   }
 }
 
@@ -474,24 +557,12 @@ export async function commitImport(
         )
     }
 
+    if (plan.newTrades.length) await reattributeDividends(tx, userId)
+
     // Attribution needs every trade, not just this file's, to resolve which
     // account held the units on the pay date.
     if (plan.newDividends.length) {
-      const allTrades = await tx
-        .select({ trade: trades, instrument: instruments })
-        .from(trades)
-        .innerJoin(instruments, eq(trades.instrumentId, instruments.id))
-        .where(eq(trades.userId, userId))
-
-      const history = allTrades.map((row) =>
-        fromTradeRow(row.trade, {
-          symbol: row.instrument.symbol,
-          name: row.instrument.name,
-          assetClass: row.instrument.assetClass,
-        }),
-      )
-
-      const attributed = attributeDividends(plan.newDividends, history)
+      const attributed = attributeDividends(plan.newDividends, await tradeHistory(tx, userId))
 
       // A payout can name something no trade or snapshot has — a dollar MMF is
       // in neither — and `instrument_id` is a foreign key, so without its own
