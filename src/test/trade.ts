@@ -19,7 +19,8 @@ export function makeTrade(over: Partial<NormalizedTrade> = {}): NormalizedTrade 
   serial += 1
   return {
     tradeDate: '2026-09-01',
-    settleDate: '2026-09-03',
+    // A later trade settles the day it is made: the database refuses earlier.
+    settleDate: over.tradeDate && over.tradeDate > '2026-09-03' ? over.tradeDate : '2026-09-03',
     symbol: '8411',
     name: '8411',
     assetClass: 'JP_EQUITY',

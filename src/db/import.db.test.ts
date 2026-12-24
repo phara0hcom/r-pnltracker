@@ -18,6 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { runEngine } from '../lib/pnl/engine'
 import type * as DividendRates from './dividendRates.service'
 import type * as ImportService from './import.service'
+import type * as ImportFiles from './importFiles.service'
 import type * as TradesService from './trades.service'
 import {
   containerAvailable,
@@ -32,6 +33,7 @@ vi.mock('~/lib/prices/providers', () => ({ fetchUsdTtb }))
 let sql: Pool | undefined
 let dividendRates: typeof DividendRates | undefined
 let imports: typeof ImportService | undefined
+let files: typeof ImportFiles | undefined
 let tradesService: typeof TradesService | undefined
 
 const USER = TEST_USER
@@ -44,6 +46,7 @@ beforeAll(async () => {
   // DATABASE_URL on first load, which `startPostgres` has only just set.
   dividendRates = await import('./dividendRates.service')
   imports = await import('./import.service')
+  files = await import('./importFiles.service')
   tradesService = await import('./trades.service')
 })
 
@@ -54,6 +57,8 @@ beforeEach(async () => {
   await sql!.query('delete from trades')
   await sql!.query('delete from dividends')
   await sql!.query('delete from import_batches')
+  await sql!.query('delete from import_files')
+  await sql!.query('delete from position_snapshots')
   await sql!.query('delete from instruments')
 })
 
@@ -503,5 +508,73 @@ describe.skipIf(!containerAvailable)('a statement imported before its trades', (
         attribution_confident: true,
       },
     ])
+  })
+})
+
+describe.skipIf(!containerAvailable)('month-end holdings', () => {
+  const statement = () =>
+    Uint8Array.from(
+      iconv.encode(
+        [
+          '"お預り残高"',
+          '"商品等","口座","銘柄名（銘柄コード）","数量","単位","口／額面","評価単価","通貨","評価金額","通貨","備考"',
+          '"外国株式","特定","ＣＯＮＡＧＲＡ　ＢＲＡＮＤＳ","250","株","","15","ＵＳドル","600,000","円",""',
+          '"外国株式","特定","ＴＥＮＡＢＬＥ　ＨＬＤ","10","株","","30","ＵＳドル","45,000","円",""',
+        ].join('\r\n'),
+        'Shift_JIS',
+      ),
+    )
+
+  it('point at the traded instrument, and never create one under the printed name', async () => {
+    await imports!.commitImport(USER, BEFORE, beforeSettlement())
+    await imports!.commitImport(USER, '20260731_torizan.csv', statement())
+
+    const holdings = await sql!.query(
+      `select s.symbol as printed, i.symbol from position_snapshots s
+         left join instruments i on i.id = s.instrument_id order by 1`,
+    )
+    expect(holdings.rows).toEqual([
+      { printed: 'CONAGRA BRANDS', symbol: 'CAG' },
+      { printed: 'TENABLE HLD', symbol: null },
+    ])
+    const instruments = await sql!.query('select symbol from instruments')
+    expect(instruments.rows).toEqual([{ symbol: 'CAG' }])
+  })
+})
+
+describe.skipIf(!containerAvailable)('the file behind an import', () => {
+  it('is kept byte for byte, once, whatever it is called', async () => {
+    const bytes = beforeSettlement()
+    expect((await imports!.previewImport(USER, BEFORE, bytes)).fileIsNew).toBe(true)
+    await imports!.commitImport(USER, BEFORE, bytes)
+    expect((await imports!.previewImport(USER, BEFORE, bytes)).fileIsNew).toBe(false)
+    await imports!.commitImport(USER, 'copy.csv', bytes)
+
+    const saved = await files!.listImportFiles(USER)
+    expect(saved).toMatchObject([{ filename: BEFORE, fileType: 'US', size: bytes.byteLength }])
+    const read = await files!.readImportFile(USER, saved[0]!.id)
+    expect(Buffer.from(bytes).equals(read!.content)).toBe(true)
+    expect(await files!.readImportFile('someone-else', saved[0]!.id)).toBeNull()
+  })
+
+  it('can be deleted without touching the trades, and saved again', async () => {
+    await imports!.commitImport(USER, BEFORE, beforeSettlement())
+    const [saved] = await files!.listImportFiles(USER)
+    await files!.deleteImportFile('someone-else', saved!.id)
+    expect(await files!.listImportFiles(USER)).toHaveLength(1)
+
+    await files!.deleteImportFile(USER, saved!.id)
+    expect(await files!.listImportFiles(USER)).toHaveLength(0)
+    const stored = await sql!.query<{ count: string }>('select count(*) from trades')
+    expect(stored.rows[0]?.count).toBe('4')
+
+    const again = await imports!.commitImport(USER, BEFORE, beforeSettlement())
+    expect(again.tradesInserted).toBe(0)
+    expect(await files!.listImportFiles(USER)).toHaveLength(1)
+  })
+
+  it('is not kept when the format is refused', async () => {
+    await imports!.commitImport(USER, 'other.csv', new TextEncoder().encode('a,b\n1,2'))
+    expect(await files!.listImportFiles(USER)).toHaveLength(0)
   })
 })

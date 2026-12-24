@@ -4,6 +4,7 @@ import { useState } from 'react'
 import styles from './import.module.scss'
 import { qty } from '~/components/format'
 import { ExportGuide } from '~/components/import/ExportGuide'
+import { SavedFiles } from '~/components/import/SavedFiles'
 import { PageHeader, Section, Table } from '~/components/screen'
 import { DayOrderList } from '~/components/trades/DayOrderList'
 import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
@@ -218,6 +219,8 @@ function Import() {
   // Nor does a statement need a dividend: its cash and month-end holdings count.
   const totalStatement = preview?.files.reduce((running, file) => running + file.snapshots + file.cash, 0) ?? 0
   const totalChanges = totalNew + totalRestated + totalStatement
+  // An old export with nothing new in it can still be sent to be kept.
+  const unsavedFiles = preview?.files.filter((file) => file.fileIsNew).length ?? 0
 
   const timeOf = (trade: PreviewOrderTrade) =>
     resolveExecutedAt(trade.tradeDate, times[trade.id] ?? EMPTY_TIME)
@@ -517,16 +520,18 @@ function Import() {
             <PendingButton
               className={styles.primary}
               pending={doCommit.isPending}
-              disabled={busy || totalChanges === 0}
+              disabled={busy || (totalChanges === 0 && unsavedFiles === 0)}
               onClick={() => {
                 doCommit.mutate(payloads)
               }}
             >
               {doCommit.isPending
                 ? 'Importing…'
-                : totalChanges === 0
-                  ? 'Nothing new to import'
-                  : `Import ${String(totalChanges)}`}
+                : totalChanges > 0
+                  ? `Import ${String(totalChanges)}`
+                  : unsavedFiles > 0
+                    ? `Save ${String(unsavedFiles)} file${unsavedFiles === 1 ? '' : 's'}`
+                    : 'Nothing new to import'}
             </PendingButton>
           </div>
         </Section>
@@ -580,6 +585,8 @@ function Import() {
           </Table>
         </Section>
       ) : null}
+
+      <SavedFiles />
     </>
   )
 }

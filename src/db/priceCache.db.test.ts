@@ -101,7 +101,6 @@ beforeEach(async () => {
   await sql!.query('delete from price_cache')
   await sql!.query('delete from exit_feed_bars')
   await sql!.query('delete from exit_rules')
-  await sql!.query('delete from exit_feed_deliveries')
 })
 
 describe.skipIf(!containerAvailable)('price cache, against a real Postgres', () => {

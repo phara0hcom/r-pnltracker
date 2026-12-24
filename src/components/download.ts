@@ -5,8 +5,8 @@
  * testable without a browser, and one import of `document` from there would end
  * that.
  */
-export function downloadTextFile(filename: string, text: string, mimeType: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: mimeType }))
+export function downloadFile(filename: string, content: BlobPart, mimeType: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }))
   const link = document.createElement('a')
   link.href = url
   link.download = filename

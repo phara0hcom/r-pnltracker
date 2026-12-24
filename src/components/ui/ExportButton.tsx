@@ -6,7 +6,7 @@
  * click instead of on every render of a table that re-sorts as you use it.
  */
 import styles from './ExportButton.module.scss'
-import { downloadTextFile } from '~/components/download'
+import { downloadFile } from '~/components/download'
 
 export function ExportButton({
   file,
@@ -25,7 +25,7 @@ export function ExportButton({
       disabled={disabled}
       onClick={() => {
         const { filename, body } = file()
-        downloadTextFile(filename, body, 'text/csv;charset=utf-8')
+        downloadFile(filename, body, 'text/csv;charset=utf-8')
       }}
     >
       {children}

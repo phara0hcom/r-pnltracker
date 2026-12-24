@@ -21,15 +21,9 @@ export const TV_WEBHOOK_ROUTE = 'tv-webhook'
 /**
  * How a delivery ended.
  *
- * Stated here rather than derived from the database's `feed_delivery_outcome`
- * enum. That derivation was worth it while the delivery log was written and
- * read; now that nothing writes it, it would keep a dormant table, its enum and
- * a migration alive to type three strings — and would make this module, in
- * `src/lib/`, reach into `src/db/` against the rule in CLAUDE.md.
- *
- * Drift is still caught where it matters: the route types its own `outcome` as
- * the database's `FeedDeliveryOutcome` and passes it in here, so the two unions
- * have to stay assignable or the call stops compiling.
+ * `STORED` covers a bar that landed, whether or not its close was publishable: a
+ * fund has no quotable price and a replayed bar is refused, and neither is a
+ * failure of the delivery.
  */
 export type FeedOutcome = 'STORED' | 'UNKNOWN_TICKER' | 'INVALID_PAYLOAD'
 

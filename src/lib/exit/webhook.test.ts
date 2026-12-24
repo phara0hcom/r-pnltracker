@@ -138,6 +138,13 @@ describe('parseFeedBody', () => {
     expect(result.error).toContain('rsi14')
   })
 
+  it('rejects a close of zero, which would become the current price', () => {
+    const result = parseFeedBody(validBody.replace('"close":2847.5', '"close":0'))
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('close')
+  })
+
   it('rejects a body that is not JSON at all', () => {
     const result = parseFeedBody('alert fired')
     expect(result.ok).toBe(false)
