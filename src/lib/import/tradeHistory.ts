@@ -59,6 +59,24 @@ function isEmptyRow(cols: string[]): boolean {
 }
 
 /**
+ * What the database would refuse, said about the row instead. Its checks roll
+ * back the whole import, so one bad row would cost every good one beside it.
+ */
+function impossibleTrade(row: {
+  tradeDate: string
+  settleDate: string | null
+  quantity: Decimal
+  unitPrice: Decimal
+  fxRate?: Decimal
+}): string | null {
+  if (row.quantity.lte(0)) return 'quantity must be above zero'
+  if (row.unitPrice.lt(0)) return 'price is negative'
+  if (row.fxRate?.lte(0)) return 'exchange rate must be above zero'
+  if (row.settleDate && row.settleDate < row.tradeDate) return 'settles before its trade date'
+  return null
+}
+
+/**
  * 国内株式 — `tradehistory(JP)_*.csv`
  *
  * Verified against all 65 settled rows:
@@ -95,6 +113,12 @@ export function parseJpTradeHistory(text: string, sourceFile: string): ParseResu
         message: 'missing required field (date/code/account/side/qty/price)',
         raw: line.slice(0, 200),
       })
+      continue
+    }
+
+    const problem = impossibleTrade({ tradeDate, settleDate, quantity, unitPrice })
+    if (problem) {
+      result.errors.push({ file: sourceFile, line: lineNo + 1, message: problem, raw: line.slice(0, 200) })
       continue
     }
 
@@ -197,6 +221,12 @@ export function parseUsTradeHistory(text: string, sourceFile: string): ParseResu
       continue
     }
 
+    const problem = impossibleTrade({ tradeDate, settleDate, quantity, unitPrice, fxRate })
+    if (problem) {
+      result.errors.push({ file: sourceFile, line: lineNo + 1, message: problem, raw: line.slice(0, 200) })
+      continue
+    }
+
     const fee = parseNumOrZero(cols[14])
     const tax = parseNumOrZero(cols[15])
     // 約定代金 is authoritative for gross; fall back to qty×price if absent.
@@ -285,6 +315,12 @@ export function parseFundTradeHistory(text: string, sourceFile: string): ParseRe
         message: 'missing required field (date/fund/account/side/qty/price)',
         raw: line.slice(0, 200),
       })
+      continue
+    }
+
+    const problem = impossibleTrade({ tradeDate, settleDate, quantity, unitPrice: rawPrice })
+    if (problem) {
+      result.errors.push({ file: sourceFile, line: lineNo + 1, message: problem, raw: line.slice(0, 200) })
       continue
     }
 

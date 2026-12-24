@@ -186,7 +186,9 @@ export const feedPayloadSchema = z.object({
       (value) => Number.isFinite(value) && value > 0 && value <= MAX_TIME_MS,
       'bar time must be positive and within the representable date range',
     ),
-  close: numeric,
+  // A close becomes the instrument's price, and the database refuses one that is
+  // not positive — as a 500, which TradingView would retry.
+  close: numeric.refine((value) => new Decimal(value).gt(0), 'must be above zero'),
   sma10: numeric,
   sma20: numeric,
   rsi14: numeric,

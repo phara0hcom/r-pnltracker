@@ -8,10 +8,16 @@
  *
  * Every user-owned table carries `userId` even though this is a single-user
  * app: it costs nothing now and avoids a painful migration if that changes.
+ *
+ * The `check`s are a backstop under the validators and parsers, for what can
+ * never be true: a sale of zero shares, a mood of 9. A failed one is a bare
+ * database error that rolls back the whole import, so anything a file or a form
+ * can contain has to be refused before it gets here, with a message.
  */
 import { relations, sql } from 'drizzle-orm'
 import {
   boolean,
+  check,
   date,
   index,
   integer,
@@ -243,6 +249,13 @@ export const trades = pgTable(
     index('trades_pool_idx').on(table.userId, table.instrumentId, table.accountType, table.tradeDate),
     // Every read path filters out tombstones.
     index('trades_active_idx').on(table.userId, table.deletedAt),
+    check('trades_quantity_positive', sql`${table.quantity} > 0`),
+    // Zero is allowed: shares can be allotted for nothing.
+    check('trades_unit_price_not_negative', sql`${table.unitPrice} >= 0`),
+    check('trades_fx_rate_valid', sql`${table.fxRate} > 0 and (${table.currency} <> 'JPY' or ${table.fxRate} = 1)`),
+    // 受渡日 decides the tax year and the NISA frame.
+    check('trades_settle_not_before_trade', sql`${table.settleDate} >= ${table.tradeDate}`),
+    check('trades_motivation_range', sql`${table.motivation} between 1 and 5`),
   ],
 )
 
@@ -290,6 +303,7 @@ export const dividends = pgTable(
   (table) => [
     uniqueIndex('dividends_user_hash_uq').on(table.userId, table.sourceRowHash),
     index('dividends_user_pay_date_idx').on(table.userId, table.payDate),
+    check('dividends_fx_rate_positive', sql`${table.fxRate} > 0`),
   ],
 )
 
@@ -365,7 +379,10 @@ export const priceCache = pgTable(
     source: priceSourceEnum('source').notNull(),
     fetchedAt: timestamp('fetched_at').notNull().defaultNow(),
   },
-  (table) => [index('price_cache_fetched_idx').on(table.fetchedAt)],
+  (table) => [
+    index('price_cache_fetched_idx').on(table.fetchedAt),
+    check('price_cache_price_positive', sql`${table.price} > 0`),
+  ],
 )
 
 /**
@@ -391,7 +408,10 @@ export const priceOverrides = pgTable(
     currency: currencyEnum('currency').notNull(),
     setAt: timestamp('set_at').notNull().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.userId, table.instrumentId] })],
+  (table) => [
+    primaryKey({ columns: [table.userId, table.instrumentId] }),
+    check('price_overrides_price_positive', sql`${table.price} > 0`),
+  ],
 )
 
 export const fxRates = pgTable(
@@ -403,7 +423,10 @@ export const fxRates = pgTable(
     asOf: timestamp('as_of').notNull(),
     fetchedAt: timestamp('fetched_at').notNull().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.base, table.quote] })],
+  (table) => [
+    primaryKey({ columns: [table.base, table.quote] }),
+    check('fx_rates_rate_positive', sql`${table.rate} > 0`),
+  ],
 )
 
 // ── Journal ─────────────────────────────────────────────────────────────────
@@ -432,6 +455,8 @@ export const notes = pgTable(
     // One note per day keeps the calendar unambiguous.
     uniqueIndex('notes_user_date_uq').on(table.userId, table.date),
     index('notes_user_date_idx').on(table.userId, table.date),
+    check('notes_mood_range', sql`${table.mood} between 1 and 5`),
+    check('notes_motivation_range', sql`${table.motivation} between 1 and 5`),
   ],
 )
 
@@ -543,6 +568,10 @@ export const exitRules = pgTable(
     // archived with it, never replaced.
     uniqueIndex('exit_rules_journal_uq').on(table.journalId),
     index('exit_rules_user_idx').on(table.userId, table.archivedAt),
+    check(
+      'exit_rules_entry_facts_positive',
+      sql`${table.entryPrice} > 0 and ${table.totalShares} > 0 and ${table.supportLevel} > 0 and ${table.lotSize} > 0`,
+    ),
   ],
 )
 
@@ -755,6 +784,8 @@ export const journalEntries = pgTable(
       .where(sql`anchor_trade_id is not null and archived_at is null`),
     index('journal_entries_user_idx').on(table.userId, table.archivedAt),
     index('journal_entries_setup_idx').on(table.setupId),
+    check('journal_entries_account_matches_kind', sql`(${table.kind} = 'PAPER') = (${table.accountType} is null)`),
+    check('journal_entries_risk_rating_range', sql`${table.riskRatingOverride} between 1 and 10`),
   ],
 )
 
@@ -793,6 +824,8 @@ export const journalLegs = pgTable(
       .on(table.journalId, table.firstTradeId)
       .where(sql`first_trade_id is not null`),
     index('journal_legs_journal_idx').on(table.journalId),
+    check('journal_legs_rating_range', sql`${table.rating} between 1 and 10`),
+    check('journal_legs_fill_positive', sql`${table.price} > 0 and ${table.quantity} > 0`),
   ],
 )
 
