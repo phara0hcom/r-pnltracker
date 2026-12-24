@@ -44,10 +44,7 @@ function Tax() {
   if (isPending || !taxData) return <Empty>Loading tax figures…</Empty>
 
   const current = taxData.years.at(-1)
-  // Most recent year that generated a carryforward — the app does not track
-  // whether a subsequent year's gains have already absorbed it, matching the
-  // note below, which is deliberately a caveat rather than a precise figure.
-  const carryforwardYear = [...taxData.years].reverse().find((year) => Number(year.carryforwardLoss) > 0)
+  const carryforwardYear = taxData.carryforward
   const firstYear = taxData.years[0]?.year
   const lastYear = taxData.years.at(-1)?.year
 
@@ -105,7 +102,7 @@ function Tax() {
 
   const strip: { label: string; value: string; hint?: string; tone?: 'profit' | 'loss' | 'flat' }[] = current
     ? [
-        { label: 'NISA gains', value: yen(current.nisaGains), tone: 'profit', hint: 'tax-free' },
+        { label: 'NISA gains', value: yen(current.nisaGains), tone: tone(current.nisaGains), hint: 'tax-free' },
         {
           label: 'Dividends net',
           value: yen(dividendNet),
@@ -113,7 +110,7 @@ function Tax() {
         },
         {
           label: 'Carryforward',
-          value: carryforwardYear ? yen(carryforwardYear.carryforwardLoss) : '—',
+          value: carryforwardYear ? yen(carryforwardYear.loss) : '—',
           tone: 'loss',
           hint: carryforwardYear ? `from ${String(carryforwardYear.year)} · 3-year 繰越控除` : undefined,
         },
@@ -149,8 +146,8 @@ function Tax() {
               {yen(year.netTaxable)}
             </td>
             <td data-numeric>{Number(year.estimatedTax) === 0 ? '—' : yen(year.estimatedTax)}</td>
-            <td data-numeric className={styles.profit}>{yen(year.nisaGains)}</td>
-            <td data-numeric className={cx(styles.yearCell, tone(year.netAfterTax))}>{yen(year.netAfterTax)}</td>
+            <td data-numeric className={styles[tone(year.nisaGains)]}>{yen(year.nisaGains)}</td>
+            <td data-numeric className={cx(styles.yearCell, styles[tone(year.netAfterTax)])}>{yen(year.netAfterTax)}</td>
           </tr>
         ))}
       </tbody>
@@ -161,8 +158,8 @@ function Tax() {
           <td data-numeric />
           <td data-numeric />
           <td data-numeric>{yen(taxData.totals.estimatedTax)}</td>
-          <td data-numeric className={styles.profit}>{yen(taxData.totals.nisaGains)}</td>
-          <td data-numeric className={cx(styles.yearCell, styles.profit)}>{yen(taxData.totals.netAfterTax)}</td>
+          <td data-numeric className={styles[tone(taxData.totals.nisaGains)]}>{yen(taxData.totals.nisaGains)}</td>
+          <td data-numeric className={cx(styles.yearCell, styles[tone(taxData.totals.netAfterTax)])}>{yen(taxData.totals.netAfterTax)}</td>
         </tr>
       </tfoot>
     </Table>
@@ -234,7 +231,7 @@ function Tax() {
             type="button"
             className={cx(styles.toggleButton, basis === 'CALENDAR' && styles.toggleActive)}
             onClick={() => {
-              void navigate({ search: { basis: 'CALENDAR' } })
+              void navigate({ search: (prev) => ({ ...prev, basis: 'CALENDAR' }) })
             }}
           >
             Jan–Dec
@@ -243,7 +240,7 @@ function Tax() {
             type="button"
             className={cx(styles.toggleButton, basis === 'FISCAL_APR_MAR' && styles.toggleActive)}
             onClick={() => {
-              void navigate({ search: { basis: 'FISCAL_APR_MAR' } })
+              void navigate({ search: (prev) => ({ ...prev, basis: 'FISCAL_APR_MAR' }) })
             }}
           >
             Apr–Mar
@@ -280,6 +277,7 @@ function Tax() {
 
       {isMobile ? (
         <>
+          {tab === 'thisYear' && !current ? <Empty>No closed trades or dividends to tax yet.</Empty> : null}
           {tab === 'thisYear' && current ? (
             <>
               <h2 className={styles.spSectionTitle}>How it gets there</h2>
@@ -298,7 +296,7 @@ function Tax() {
                 ))}
                 <div className={styles.spChainNetRow}>
                   <dt className={styles.spNetLabel}>Net after tax</dt>
-                  <dd className={cx(styles.spNetValue, tone(current.netAfterTax))}>{yen(current.netAfterTax)}</dd>
+                  <dd className={cx(styles.spNetValue, styles[tone(current.netAfterTax)])}>{yen(current.netAfterTax)}</dd>
                 </div>
               </dl>
 
@@ -318,7 +316,7 @@ function Tax() {
 
               {carryforwardYear ? (
                 <p className={styles.note}>
-                  {yen(carryforwardYear.carryforwardLoss)} carries forward from {carryforwardYear.year}. The
+                  {yen(carryforwardYear.loss)} carries forward from {carryforwardYear.year}. The
                   3-year 繰越控除 applies only if you file — not automatic under 源泉徴収あり.
                 </p>
               ) : null}
@@ -365,7 +363,7 @@ function Tax() {
               {yearOverYearTable}
               {carryforwardYear ? (
                 <p className={styles.note}>
-                  {carryforwardYear.year} nets to a loss, so {yen(carryforwardYear.carryforwardLoss)} carries
+                  {carryforwardYear.year} nets to a loss, so {yen(carryforwardYear.loss)} carries
                   forward. Japanese rules allow a 3-year 繰越控除, but only if you file a return — it is not
                   automatic under 源泉徴収あり.
                 </p>

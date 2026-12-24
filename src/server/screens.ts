@@ -64,7 +64,7 @@ import { quotedPrice } from '~/lib/prices/quoteUnit'
 import { bySymbol, computeStats, dailyPnl } from '~/lib/stats/stats'
 import { yenOf } from '~/lib/tax/dividends'
 import { findReinvestment } from '~/lib/tax/reinvestment'
-import { buildYearOverYear, type TaxYearBasis } from '~/lib/tax/report'
+import { buildYearOverYear, CARRYFORWARD_YEARS, type TaxYearBasis } from '~/lib/tax/report'
 
 /** This user's hand-entered prices, keyed by instrument id. */
 async function overridesFor(userId: string) {
@@ -311,6 +311,12 @@ export interface TaxScreenData {
     nisaGains: string
     netAfterTax: string
   }
+  /**
+   * The most recent losing year still inside its three-year 繰越控除, or null.
+   * Whether later gains have already absorbed it is not tracked — the screen
+   * says it applies only if a return is filed.
+   */
+  carryforward: { year: number; loss: string } | null
   cumulative: { year: number; value: string }[]
   dividends: {
     payDate: string
@@ -335,6 +341,10 @@ export const getTax = createServerFn({ method: 'GET' })
     const { engine } = await engineFor(context.userId)
     const divs = await dividendsFor(context.userId)
     const yoy = buildYearOverYear(engine.realized, divs, basis)
+    const latest = yoy.years.at(-1)?.year ?? 0
+    const losing = yoy.years.findLast(
+      (summary) => summary.carryforwardLoss.gt(0) && latest - summary.year <= CARRYFORWARD_YEARS,
+    )
 
     return {
       basis,
@@ -364,11 +374,13 @@ export const getTax = createServerFn({ method: 'GET' })
         nisaGains: yoy.totals.nisaGains.toFixed(0),
         netAfterTax: yoy.totals.netAfterTax.toFixed(0),
       },
+      carryforward: losing ? { year: losing.year, loss: losing.carryforwardLoss.toFixed(0) } : null,
       cumulative: yoy.cumulativeNetAfterTax.map((point) => ({
         year: point.year,
         value: point.value.toFixed(0),
       })),
-      dividends: divs.map((payout) => {
+      // Newest first, as on Dividends; storage order means nothing.
+      dividends: [...divs].sort((left, right) => right.payDate.localeCompare(left.payDate)).map((payout) => {
         const inYen = yenOf(payout)
         return {
         payDate: payout.payDate,

@@ -50,6 +50,7 @@ export interface TaxYearSummary {
   dividendTaxWithheld: Decimal
   /** Capital gains tax + dividend withholding. */
   totalTax: Decimal
+  /** The two parts of `estimatedCapitalGainsTax`; dividend withholding is in neither. */
   incomeTaxPortion: Decimal
   localTaxPortion: Decimal
   /** Realized P&L inside NISA — tax-free, shown for contrast. */
@@ -147,15 +148,6 @@ export function summarizeYear(
   const capitalGainsIncomeTax = positiveNet.mul(TAX_RATE_INCOME).toDecimalPlaces(0, ROUND)
   const capitalGainsLocalTax = estimatedCapitalGainsTax.sub(capitalGainsIncomeTax)
 
-  // Dividend withholding is already whole yen per payout, rounded by Rakuten
-  // itself, so it adds in without disturbing the identity above.
-  const incomeTaxPortion = capitalGainsIncomeTax.add(
-    payouts.reduce((running, payout) => running.add(payout.incomeTax), ZERO),
-  )
-  const localTaxPortion = capitalGainsLocalTax.add(
-    payouts.reduce((running, payout) => running.add(payout.localTax), ZERO),
-  )
-
   const nisaGains = nisaCloses.reduce((running, close) => running.add(close.realizedJpy), ZERO)
   const nisaDividends = payouts
     .filter((payout) => !payout.isTaxable)
@@ -177,8 +169,8 @@ export function summarizeYear(
     estimatedCapitalGainsTax,
     dividendTaxWithheld,
     totalTax,
-    incomeTaxPortion,
-    localTaxPortion,
+    incomeTaxPortion: capitalGainsIncomeTax,
+    localTaxPortion: capitalGainsLocalTax,
     nisaGains,
     nisaDividends,
     carryforwardLoss: Decimal.max(ZERO, netTaxable.neg()),
@@ -264,7 +256,8 @@ export function buildYearOverYear(
     cumulativeNetAfterTax,
     totals: {
       taxableGains: sumOf((summary) => summary.taxableGains),
-      estimatedTax: sumOf((summary) => summary.totalTax),
+      // Capital gains only, so the total is the sum of the years shown above it.
+      estimatedTax: sumOf((summary) => summary.estimatedCapitalGainsTax),
       nisaGains: sumOf((summary) => summary.nisaGains),
       netAfterTax: sumOf((summary) => summary.netAfterTax),
     },

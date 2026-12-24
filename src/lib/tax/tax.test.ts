@@ -306,3 +306,15 @@ describe('year-over-year', () => {
     expect(yoy.totals.nisaGains.gt(0)).toBe(true)
   })
 })
+
+describe('totals across years', () => {
+  it('add up to the years shown above them', () => {
+    const { years, totals } = buildYearOverYear(engine.realized, dividends)
+    const sum = years.reduce((running, year) => running.add(year.estimatedCapitalGainsTax), new Decimal(0))
+    expect(totals.estimatedTax.toFixed()).toBe(sum.toFixed())
+    for (const year of years) {
+      // A year's split is of the figure above it, dividends or not.
+      expect(year.incomeTaxPortion.add(year.localTaxPortion).toFixed()).toBe(year.estimatedCapitalGainsTax.toFixed())
+    }
+  })
+})
