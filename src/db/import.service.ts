@@ -27,6 +27,7 @@ import { parseTorizan } from '../lib/import/torizan'
 import { detectFormat, parseTradeHistory } from '../lib/import/tradeHistory'
 import { toHalfWidth } from '../lib/import/util'
 import { attributeDividends, payoutAssetClass } from '../lib/tax/dividends'
+import { isFileSaved, saveImportFile } from './importFiles.service'
 import {
   dec,
   fromTradeRow,
@@ -56,6 +57,8 @@ export interface ImportPreview {
   /** New ones, not the file's total: re-importing a statement adds none. */
   snapshotCount: number
   cashCount: number
+  /** An importable file whose CSV is not held yet: worth committing if only to keep it. */
+  fileIsNew: boolean
 }
 
 /**
@@ -94,6 +97,10 @@ async function newStatementRows(userId: string, parsed: ParseResult, carried: Ca
     snapshots: added(snapshots, storedSnapshots, carried.snapshots),
   }
 }
+
+/** The formats `parseFile` reads. The rest are refused, so their files are not kept. */
+const isImportable = (format: ReturnType<typeof detectFormat>) =>
+  format === 'JP' || format === 'US' || format === 'INVST' || format === 'TORIZAN'
 
 /** Parse a single uploaded file. Never throws on a bad row. */
 export function parseFile(filename: string, bytes: Uint8Array): ParseResult {
@@ -326,13 +333,15 @@ export async function previewImport(
       span.setAttribute('supersededTrades', plan.supersededTrades.length)
       span.setAttribute('duplicateTrades', plan.duplicateTrades)
 
+      const format = detectFormat(decodeShiftJis(bytes))
       return {
         filename,
-        format: detectFormat(decodeShiftJis(bytes)) ?? 'UNKNOWN',
+        format: format ?? 'UNKNOWN',
         plan,
         summary: describePlan(plan),
         snapshotCount: fresh.snapshots,
         cashCount: fresh.cash,
+        fileIsNew: isImportable(format) && !(await isFileSaved(userId, bytes)),
       }
     },
   )
@@ -373,7 +382,8 @@ export async function commitImport(
   )
   const plan = planImport(parsed, existing.trades, existing.dividends)
 
-  const format = detectFormat(decodeShiftJis(bytes)) ?? 'UNKNOWN'
+  const detected = detectFormat(decodeShiftJis(bytes))
+  const format = detected ?? 'UNKNOWN'
   const batchId = idFor('batch', userId, filename, new Date().toISOString())
 
   /*
@@ -392,11 +402,15 @@ export async function commitImport(
       attributes: { format, newTrades: plan.newTrades.length },
     },
     () => db.transaction(async (tx) => {
+    const fileId = isImportable(detected)
+      ? await saveImportFile(tx, userId, { filename, fileType: format, bytes })
+      : null
     await tx.insert(importBatches).values({
       id: batchId,
       userId,
       filename,
       fileType: format,
+      fileId,
       rowsParsed: parsed.trades.length + parsed.dividends.length,
       rowsInserted: plan.newTrades.length + plan.newDividends.length,
       rowsSkipped: plan.duplicateTrades + plan.duplicateDividends,

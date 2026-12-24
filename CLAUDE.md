@@ -88,6 +88,7 @@ already-formatted strings (`Decimal` → string) and the components only render 
 | `src/lib/pnl/engine.ts` | `runEngine` — cost basis and realized events |
 | `src/lib/pnl/markets.ts` | the JPY-account / USD-account split the dashboard and calendar total through |
 | `src/db/import.service.ts` | two-phase `previewImport` / `commitImport` |
+| `src/db/importFiles.service.ts` | the imported CSVs themselves, saved in the import's transaction, one per distinct content |
 | `src/server/screens.ts` | one server fn per screen; calls `runEngine` via `engineFor()` |
 | `src/server/engine.ts` | `engineFor` — trades + engine, kept out of client-reachable modules |
 | `src/lib/exit/rules.ts` | swing-trade exit framework — stops, targets, trail, recommendation |
@@ -273,6 +274,11 @@ not in storage, or exported after its 受渡日 with different figures — `plan
 fills (8729 on 2026-09-15: 1,000 + 800 + 2,600 intraday, 1,800 + 2,600 settled); where a file
 lists a day's fills as settled, stored fills of that day still unsettled that it no longer
 lists are `supersededTrades`, soft-deleted. Until this, 34 JP rows sat at ¥0 commission.
+
+**Every imported CSV is kept** (`import_files`), byte for byte, until the owner deletes it on the
+Import page; an old export with nothing new in it can be uploaded just to be kept. Downloading one
+is a POST, because the service worker saves GETs. A statement's holdings never create an instrument:
+they point at the traded one their shortened name resolves to, or at none.
 
 Deletes are soft (`deletedAt`), because a hard delete would let the next import resurrect the
 row via a hash that no longer exists. Manual trades are salted `MANUAL` so an import can never

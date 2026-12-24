@@ -81,6 +81,8 @@ export interface PreviewSummary {
   duplicates: number
   snapshots: number
   cash: number
+  /** The CSV itself is not saved yet, even if every row in it is. */
+  fileIsNew: boolean
   errors: { line: number; message: string }[]
 }
 
@@ -216,6 +218,7 @@ export const previewFiles = createServerFn({ method: 'POST' })
           (preview.plan.restatedTrades.length - shown.length),
         snapshots: preview.snapshotCount,
         cash: preview.cashCount,
+        fileIsNew: preview.fileIsNew,
         errors: preview.plan.errors.map((error) => ({ line: error.line, message: error.message })),
       })
     }

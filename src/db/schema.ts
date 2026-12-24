@@ -18,6 +18,7 @@ import { relations, sql } from 'drizzle-orm'
 import {
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -58,6 +59,9 @@ export const journalImagePhaseEnum = pgEnum('journal_image_phase', ['PLAN', 'ENT
 
 /** Monetary/quantity precision: 24 digits total, 8 decimal places. */
 const money = (name: string) => numeric(name, { precision: 24, scale: 8 })
+
+/** Raw bytes; Postgres compresses a long value by itself. */
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' })
 
 // ── Better Auth tables ──────────────────────────────────────────────────────
 // Shapes are dictated by Better Auth's Drizzle adapter — regenerate with its
@@ -446,6 +450,32 @@ export const notes = pgTable(
 
 // ── Import audit ────────────────────────────────────────────────────────────
 
+/**
+ * Every CSV imported, byte for byte, kept until the owner deletes it.
+ *
+ * What the parsers did not read is only here: a fault in one is found months
+ * later, when Rakuten may no longer offer the same export. In Postgres rather
+ * than Blob so a file is saved in the import's own transaction, and because the
+ * lot is a few MB a year. `content` is never selected to list them.
+ */
+export const importFiles = pgTable(
+  'import_files',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** Of the bytes: the same export uploaded twice, under any name, is one file. */
+    sha256: varchar('sha256', { length: 64 }).notNull(),
+    filename: text('filename').notNull(),
+    fileType: varchar('file_type', { length: 16 }).notNull(),
+    size: integer('size').notNull(),
+    content: bytea('content').notNull(),
+    savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('import_files_user_sha_uq').on(table.userId, table.sha256)],
+)
+
 export const importBatches = pgTable('import_batches', {
   id: text('id').primaryKey(),
   userId: text('user_id')
@@ -453,6 +483,8 @@ export const importBatches = pgTable('import_batches', {
     .references(() => user.id, { onDelete: 'cascade' }),
   filename: text('filename').notNull(),
   fileType: varchar('file_type', { length: 16 }).notNull(),
+  /** Null for an import from before files were kept, or once its file is deleted. */
+  fileId: text('file_id').references(() => importFiles.id, { onDelete: 'set null' }),
   rowsParsed: integer('rows_parsed').notNull().default(0),
   rowsInserted: integer('rows_inserted').notNull().default(0),
   rowsSkipped: integer('rows_skipped').notNull().default(0),
