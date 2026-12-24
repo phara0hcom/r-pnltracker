@@ -42,6 +42,22 @@ function realisticEvent(): ErrorEvent {
 }
 
 describe('scrubEvent', () => {
+  it('drops the bound values from a failed query, wherever the message sits', () => {
+    const message =
+      'Failed query: insert into "dividends" ("id", "net_amount") values ($1, $2)\nparams: abc,19125'
+    const event = scrubEvent({
+      ...realisticEvent(),
+      message,
+      exception: { values: [{ type: 'Error', value: message }] },
+    })
+    const crumb = scrubBreadcrumb({ message })
+
+    for (const text of [event.message, event.exception?.values?.[0]?.value, crumb.message]) {
+      expect(text).toContain('insert into "dividends"')
+      expect(text).not.toContain('19125')
+    }
+  })
+
   it('removes the request body, cookies and headers', () => {
     const event = scrubEvent(realisticEvent())
 

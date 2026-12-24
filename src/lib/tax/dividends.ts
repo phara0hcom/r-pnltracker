@@ -25,6 +25,8 @@ import {
   TAX_RATE_TOTAL,
   ZERO,
   type AccountType,
+  type AssetClass,
+  type Currency,
   type NormalizedDividend,
   type NormalizedTrade,
 } from '../domain/types'
@@ -40,6 +42,10 @@ export interface AttributedDividend extends NormalizedDividend {
   incomeTax: Decimal
   /** 住民税 (5%). Zero when exempt. */
   localTax: Decimal
+  /** TTB for the pay date, and the withholding in yen at it. Dollar payouts only. */
+  fxRate?: Decimal | null
+  incomeTaxJpy?: Decimal | null
+  localTaxJpy?: Decimal | null
   isTaxable: boolean
   /** False when no holding could be found and the account was inferred. */
   attributionConfident: boolean
@@ -50,26 +56,33 @@ export interface AttributedDividend extends NormalizedDividend {
  *
  * Rakuten reports dividends net. Japanese withholding is 15.315% income +
  * 5% local, each rounded independently, so the gross is recovered by dividing
- * by the combined rate and rounding to the yen.
+ * by the combined rate and rounding to the currency's smallest unit: the yen,
+ * or the cent for a payout in dollars.
  */
-export function grossUpDividend(net: Decimal): {
+export function grossUpDividend(
+  net: Decimal,
+  currency: Currency = 'JPY',
+): {
   gross: Decimal
   incomeTax: Decimal
   localTax: Decimal
 } {
+  const places = currency === 'USD' ? 2 : 0
+  const unit = new Decimal(10).pow(-places)
+
   const withholdingFor = (gross: Decimal) => ({
-    incomeTax: gross.mul(TAX_RATE_INCOME).toDecimalPlaces(0, ROUND),
-    localTax: gross.mul(TAX_RATE_LOCAL).toDecimalPlaces(0, ROUND),
+    incomeTax: gross.mul(TAX_RATE_INCOME).toDecimalPlaces(places, ROUND),
+    localTax: gross.mul(TAX_RATE_LOCAL).toDecimalPlaces(places, ROUND),
   })
 
-  const estimate = net.div(new Decimal(1).sub(TAX_RATE_TOTAL)).toDecimalPlaces(0, ROUND)
+  const estimate = net.div(new Decimal(1).sub(TAX_RATE_TOTAL)).toDecimalPlaces(places, ROUND)
 
   // The two taxes are rounded independently, so the naive estimate can miss the
-  // exact gross by a yen or two. Probe the neighbourhood for the value whose
+  // exact gross by a unit or two. Probe the neighbourhood for the value whose
   // withholding reproduces the credited amount, so gross − tax always ties back
   // to what Rakuten actually paid.
   for (const delta of [0, 1, -1, 2, -2, 3, -3]) {
-    const gross = estimate.add(delta)
+    const gross = estimate.add(unit.mul(delta))
     if (gross.lte(0)) continue
     const { incomeTax, localTax } = withholdingFor(gross)
     if (gross.sub(incomeTax).sub(localTax).eq(net)) return { gross, incomeTax, localTax }
@@ -78,6 +91,68 @@ export function grossUpDividend(net: Decimal): {
   // Unreachable net (rounding makes some values impossible) — return the
   // closest estimate rather than failing the import.
   return { gross: estimate, ...withholdingFor(estimate) }
+}
+
+/**
+ * The asset class of a payout whose name matched no trade.
+ *
+ * The cash ledger does not state one. 分配金 is what a fund pays — a dollar MMF
+ * is never in the trade history, so its payouts always land here — and 配当金 is
+ * a share's, whose market follows the ledger it was credited to.
+ */
+export function payoutAssetClass(payout: Pick<NormalizedDividend, 'kind' | 'currency'>): AssetClass {
+  if (payout.kind === 'DISTRIBUTION') return 'FUND'
+  return payout.currency === 'USD' ? 'US_EQUITY' : 'JP_EQUITY'
+}
+
+/** A payout's four figures in yen. */
+export interface YenPayout {
+  gross: Decimal
+  incomeTax: Decimal
+  localTax: Decimal
+  net: Decimal
+}
+
+/**
+ * Withholding on a dollar payout, in yen.
+ *
+ * Tax on foreign-currency income is worked out in yen: the gross is converted at
+ * TTB — the rate the bank buys dollars at — for the day it was paid, then taxed,
+ * with fractions of a yen dropped. That is how SBI and Sony describe theirs for
+ * a dollar MMF; Rakuten's own rate and rounding are not in any export, so this
+ * can differ from its figure by a yen or so.
+ */
+export function withholdingInYen(
+  gross: Decimal,
+  ttb: Decimal,
+  isTaxable: boolean,
+): { incomeTax: Decimal; localTax: Decimal } {
+  if (!isTaxable) return { incomeTax: ZERO, localTax: ZERO }
+  const grossJpy = gross.mul(ttb).floor()
+  return {
+    incomeTax: grossJpy.mul(TAX_RATE_INCOME).floor(),
+    localTax: grossJpy.mul(TAX_RATE_LOCAL).floor(),
+  }
+}
+
+/**
+ * A payout as the yen totals count it, or null for a dollar one with no rate —
+ * which must be left out rather than added as though $1 were ¥1.
+ */
+export function yenOf(payout: AttributedDividend): YenPayout | null {
+  if (payout.currency === 'JPY') {
+    const { grossAmount: gross, incomeTax, localTax, netAmount: net } = payout
+    return { gross, incomeTax, localTax, net }
+  }
+  const { fxRate, incomeTaxJpy, localTaxJpy } = payout
+  if (!fxRate || !incomeTaxJpy || !localTaxJpy) return null
+  const gross = payout.grossAmount.mul(fxRate).floor()
+  return {
+    gross,
+    incomeTax: incomeTaxJpy,
+    localTax: localTaxJpy,
+    net: gross.sub(incomeTaxJpy).sub(localTaxJpy),
+  }
 }
 
 /** Units held per account for one instrument, as of a date (settlement basis). */
@@ -164,7 +239,7 @@ export function attributeDividends(
       const isTaxable = !TAX_EXEMPT_ACCOUNTS.includes(accountType)
 
       const { gross, incomeTax, localTax } = isTaxable
-        ? grossUpDividend(payout.netAmount)
+        ? grossUpDividend(payout.netAmount, payout.currency)
         : { gross: payout.netAmount, incomeTax: ZERO, localTax: ZERO }
 
       attributed.push({

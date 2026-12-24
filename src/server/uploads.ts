@@ -7,6 +7,7 @@
  */
 import { createServerFn } from '@tanstack/react-start'
 import { authed } from './middleware'
+import { fillDividendRates } from '~/db/dividendRates.service'
 import { commitImport, previewImport } from '~/db/import.service'
 import { idFor } from '~/db/mappers'
 import { linkablePositions } from '~/db/playbook.service'
@@ -289,6 +290,11 @@ export const commitFiles = createServerFn({ method: 'POST' })
         errors: result.errors,
       })
     }
+
+    // The rows are in; a rate that cannot be had is retried on the next import.
+    await fillDividendRates(context.userId).catch((error: unknown) => {
+      reportError(error, { phase: 'dividend-rates' })
+    })
 
     // After every file, so a row added by any of them has its time — and after
     // the carry-over a regrouping makes, so a time typed here wins over it.

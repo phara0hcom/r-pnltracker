@@ -8,7 +8,7 @@ import Decimal from 'decimal.js'
 import { describe, expect, it } from 'vitest'
 import { loadAllStatements, loadAllTrades } from '../import/loadFixtures'
 import { runEngine } from '../pnl/engine'
-import { attributeDividends, grossUpDividend } from './dividends'
+import { attributeDividends, grossUpDividend, payoutAssetClass, withholdingInYen, yenOf } from './dividends'
 import { buildYearOverYear, summarizeYear, taxYearOf } from './report'
 
 const trades = loadAllTrades().trades
@@ -30,6 +30,66 @@ describe('withholding reconstruction', () => {
       const { gross, incomeTax, localTax } = grossUpDividend(new Decimal(net))
       expect(gross.sub(incomeTax).sub(localTax).toFixed()).toBe(String(net))
     }
+  })
+})
+
+describe('a payout in dollars', () => {
+  /** The 2026-11-30 distribution that failed the import: in no trade, and under a dollar. */
+  const payout = {
+    payDate: '2026-11-30',
+    symbol: 'USD MMF',
+    name: 'USD MMF',
+    accountType: 'SPECIFIC' as const,
+    kind: 'DISTRIBUTION' as const,
+    netAmount: new Decimal('0.94'),
+    currency: 'USD' as const,
+    sourceRowHash: 'usd-mmf',
+    sourceFile: '20261130_torizan.csv',
+  }
+
+  it('is grossed up to the cent, not the yen', () => {
+    const [row] = attributeDividends([payout], trades)
+    expect(row!.grossAmount.toFixed()).toBe('1.18')
+    expect(row!.incomeTax.toFixed()).toBe('0.18')
+    expect(row!.localTax.toFixed()).toBe('0.06')
+  })
+
+  it('counts in yen at its own rate once it has one', () => {
+    const [row] = attributeDividends([payout], trades)
+    const fxRate = new Decimal('158.52')
+    const tax = withholdingInYen(row!.grossAmount, fxRate, row!.isTaxable)
+    const converted = { ...row!, fxRate, incomeTaxJpy: tax.incomeTax, localTaxJpy: tax.localTax }
+
+    // $1.18 × 158.52 = ¥187; 15.315% → ¥28, 5% → ¥9, fractions dropped.
+    const inYen = yenOf(converted)!
+    expect(inYen.gross.toFixed()).toBe('187')
+    expect(inYen.incomeTax.toFixed()).toBe('28')
+    expect(inYen.localTax.toFixed()).toBe('9')
+    expect(inYen.net.toFixed()).toBe('150')
+
+    const summary = summarizeYear(2026, [], [converted], 'CALENDAR')
+    expect(summary.dividendGross.toFixed()).toBe('187')
+    expect(summary.totalTax.toFixed()).toBe('37')
+    expect(summary.netAfterTax.toFixed()).toBe('150')
+  })
+
+  it('has no yen withholding in an exempt account', () => {
+    const tax = withholdingInYen(new Decimal(100), new Decimal(150), false)
+    expect(tax.incomeTax.add(tax.localTax).toFixed()).toBe('0')
+  })
+
+  it('is left out of the yen totals while it has no rate', () => {
+    const { years } = buildYearOverYear([], attributeDividends([payout], trades))
+    expect(years).toHaveLength(0)
+    const summary = summarizeYear(2026, [], attributeDividends([payout], trades), 'CALENDAR')
+    expect(summary.dividendGross.toFixed()).toBe('0')
+    expect(summary.totalTax.toFixed()).toBe('0')
+  })
+
+  it('takes its asset class from what kind of payout it is', () => {
+    expect(payoutAssetClass(payout)).toBe('FUND')
+    expect(payoutAssetClass({ kind: 'DIVIDEND', currency: 'USD' })).toBe('US_EQUITY')
+    expect(payoutAssetClass({ kind: 'DIVIDEND', currency: 'JPY' })).toBe('JP_EQUITY')
   })
 })
 

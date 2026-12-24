@@ -180,6 +180,9 @@ export function fromDividendRow(row: DbDividend): AttributedDividend {
     grossAmount: dec(row.grossAmount),
     incomeTax: dec(row.incomeTax),
     localTax: dec(row.localTax),
+    fxRate: decOrNull(row.fxRate),
+    incomeTaxJpy: decOrNull(row.incomeTaxJpy),
+    localTaxJpy: decOrNull(row.localTaxJpy),
     isTaxable: row.isTaxable,
     attributionConfident: row.attributionConfident,
   }

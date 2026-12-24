@@ -284,6 +284,15 @@ export const dividends = pgTable(
     netAmount: money('net_amount').notNull(),
     currency: currencyEnum('currency').notNull().default('JPY'),
 
+    /**
+     * For a payout in dollars: the bank's TTB for the pay date, and the
+     * withholding in yen at it. Null on a yen payout, and on a dollar one whose
+     * rate has not been fetched yet — see `dividendRates.service.ts`.
+     */
+    fxRate: money('fx_rate'),
+    incomeTaxJpy: money('income_tax_jpy'),
+    localTaxJpy: money('local_tax_jpy'),
+
     isTaxable: boolean('is_taxable').notNull(),
     /** False when the account was inferred (paid after the position closed). */
     attributionConfident: boolean('attribution_confident').notNull().default(true),

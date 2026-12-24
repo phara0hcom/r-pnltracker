@@ -11,12 +11,13 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { authed } from './middleware'
 import { db } from '~/db'
+import { fillDividendRates } from '~/db/dividendRates.service'
 import { instrumentId } from '~/db/mappers'
 import { cacheQuote } from '~/db/prices.service'
 import { fxRates as schemaFx, instruments, priceCache, priceOverrides } from '~/db/schema'
 import { listTrades } from '~/db/trades.service'
 import type { AssetClass } from '~/lib/domain/types'
-import { reportWarning } from '~/lib/observability/report'
+import { reportError, reportWarning } from '~/lib/observability/report'
 import { runEngine } from '~/lib/pnl/engine'
 import {
   checkFinnhub,
@@ -148,6 +149,11 @@ export const refreshPrices = createServerFn({ method: 'POST' })
           set: { rate: fx.rate, asOf: fx.asOf, fetchedAt: new Date() },
         })
     }
+
+    // Dollar dividends whose rate could not be had when they were imported.
+    await fillDividendRates(context.userId).catch((error: unknown) => {
+      reportError(error, { phase: 'dividend-rates' })
+    })
 
     return {
       attempted,

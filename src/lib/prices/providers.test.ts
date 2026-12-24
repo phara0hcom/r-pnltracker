@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { hasQuotableTicker } from './providers'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fetchUsdTtb, hasQuotableTicker } from './providers'
 
 describe('hasQuotableTicker', () => {
   it('accepts 東証 four-digit codes', () => {
@@ -37,5 +37,49 @@ describe('hasQuotableTicker', () => {
     // The statement parser can mint instruments keyed by name; those must never
     // reach a provider.
     expect(hasQuotableTicker('ADVANCED M D INC', 'US_EQUITY')).toBe(false)
+  })
+})
+
+describe('fetchUsdTtb', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const page = (asOf: string, tts: string, ttb: string) =>
+    `<h2>As of ${asOf}\n</h2><td>US Dollar</td><td class="t_center">USD</td>\n` +
+    `<td class="t_right">${tts} </td>\n<td class="t_right">${ttb} </td>`
+
+  /** Answers as the site does: a day it has no rates for gets today's page. */
+  const serve = (pages: Record<string, string>) => {
+    const fetched = vi.fn((url: string) => {
+      const id = /id=(\d+)/.exec(url)![1]!
+      return Promise.resolve(new Response(pages[id] ?? page('December 24, 2026', '162.87', '160.87')))
+    })
+    vi.stubGlobal('fetch', fetched)
+    return fetched
+  }
+
+  it('reads the TTB, not the TTS beside it', async () => {
+    serve({ '261130': page('November 30, 2026', '160.52', '158.52') })
+    expect(await fetchUsdTtb('2026-11-30')).toBe('158.52')
+  })
+
+  it('takes the last business day for a weekend, without asking for the weekend', async () => {
+    const fetched = serve({ '261127': page('November 27, 2026', '160.40', '158.40') })
+    expect(await fetchUsdTtb('2026-11-29')).toBe('158.40')
+    expect(fetched).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not take today's rate for a holiday the site answers with today's page", async () => {
+    // 2026-11-23 is 勤労感謝の日, a Monday.
+    serve({ '261120': page('November 20, 2026', '160.10', '158.10') })
+    expect(await fetchUsdTtb('2026-11-23')).toBe('158.10')
+  })
+
+  it('gives up on a failed request rather than settling for an earlier day', async () => {
+    const fetched = vi.fn(() => Promise.resolve(new Response('', { status: 503 })))
+    vi.stubGlobal('fetch', fetched)
+    expect(await fetchUsdTtb('2026-11-30')).toBeNull()
+    expect(fetched).toHaveBeenCalledTimes(1)
   })
 })

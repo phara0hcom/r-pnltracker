@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { z } from 'zod'
 import styles from './tax.module.scss'
 import { AccountDot } from '~/components/AccountDot'
-import { ACCOUNT_LABEL, pct, tone, yen } from '~/components/format'
+import { ACCOUNT_LABEL, money, pct, tone, yen } from '~/components/format'
 import { Empty, HeroStat, PageHeader, SegmentedTabs, StatStrip, StripCell, Table } from '~/components/screen'
 import { DerivationBand, type DerivationNode } from '~/components/tax/DerivationBand'
 import { useIsMobile } from '~/components/ui/useIsMobile'
@@ -203,11 +203,14 @@ function Tax() {
                 </span>
               </td>
               <td data-numeric className={styles.stackCell}>
-                {yen(payout.netAmount)}
+                {money(payout.netAmount, payout.currency)}
+                {payout.currency === 'USD' && payout.yen ? ` (${yen(payout.yen.net)})` : null}
                 <span className={styles.stackSub}>
                   {Number(payout.tax) === 0
-                    ? `${yen(payout.grossAmount)} gross`
-                    : `${yen(payout.grossAmount)} − ${yen(payout.tax)}`}
+                    ? `${money(payout.grossAmount, payout.currency)} gross`
+                    : `${money(payout.grossAmount, payout.currency)} − ${money(payout.tax, payout.currency)}${
+                        payout.currency === 'USD' && payout.yen ? ` (${yen(payout.yen.tax)} tax)` : ''
+                      }`}
                 </span>
               </td>
             </tr>
@@ -327,7 +330,8 @@ function Tax() {
             <>
               {dividendsTable}
               <p className={styles.note}>
-                US dividends are not included — Rakuten reports them in a separate 外国株式配当金計算書
+                A payout in dollars counts at the bank&apos;s TTB for its pay date. US
+                share dividends are not included — Rakuten reports them in a separate 外国株式配当金計算書
                 that is not part of the trade-history or 取引残高報告書 exports.
               </p>
             </>
@@ -373,7 +377,8 @@ function Tax() {
               <p className={styles.colDesc}>Attributed to accounts by matching holdings.</p>
               {dividendsTable}
               <p className={styles.note}>
-                US dividends are not included — Rakuten reports them in a separate 外国株式配当金計算書
+                A payout in dollars counts at the bank&apos;s TTB for its pay date. US
+                share dividends are not included — Rakuten reports them in a separate 外国株式配当金計算書
                 that is not part of the trade-history or 取引残高報告書 exports.
               </p>
             </section>

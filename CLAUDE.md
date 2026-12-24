@@ -213,6 +213,11 @@ derivation and sources.
   (JP stocks and funds, yen) and the USD account (dollars, with its yen), and add
   the two yen figures. An open US position is still valued at today's rate
   (`lib/pnl/positionValue.ts`) — it has no sale rate yet.
+- **A dollar dividend's tax is worked out in yen at MUFG's TTB for its pay date**
+  (`withholdingInYen`, `fetchUsdTtb`), stored with the rate by `db/dividendRates.service.ts` after
+  the import commits, never inside it. The site answers a day it has no rates for with *today's*
+  page, so its "As of" date is always checked. A payout with no rate yet is out of every yen total
+  (`yenOf` is null) and retried on the next import or price refresh.
 - **旧NISA is a separate system** and is excluded from the ¥18M lifetime cap.
 - **Exit-rule entry facts are locked**: `initialStop`, R and Target 1 are fixed from the
   entry-date ATR *and the stop/target multiples stored on the plan*, never re-read from

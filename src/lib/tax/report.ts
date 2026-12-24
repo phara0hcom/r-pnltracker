@@ -17,7 +17,7 @@ import Decimal from 'decimal.js'
 // remainder of the rounded total, never rated independently. See below.
 import { TAX_RATE_INCOME, TAX_RATE_TOTAL, ZERO, type AccountType } from '../domain/types'
 import type { RealizedEvent } from '../pnl/engine'
-import type { AttributedDividend } from './dividends'
+import { yenOf, type AttributedDividend } from './dividends'
 
 const ROUND = Decimal.ROUND_HALF_UP
 
@@ -105,7 +105,14 @@ export function summarizeYear(
   priorCarryforward: Decimal = ZERO,
 ): TaxYearSummary {
   const closes = realized.filter((close) => taxYearOf(close.settleDate, basis) === year)
-  const payouts = dividends.filter((payout) => taxYearOf(payout.payDate, basis) === year)
+  // In yen, a dollar payout at its own day's rate. One still without a rate is
+  // left out: added as it stands, it would count $1 as ¥1.
+  const payouts = dividends
+    .filter((payout) => taxYearOf(payout.payDate, basis) === year)
+    .flatMap((payout) => {
+      const inYen = yenOf(payout)
+      return inYen ? [{ ...inYen, isTaxable: payout.isTaxable }] : []
+    })
 
   const taxableCloses = closes.filter((close) => close.accountType === TAXABLE_ACCOUNT)
   const nisaCloses = closes.filter((close) => close.accountType !== TAXABLE_ACCOUNT)
@@ -123,7 +130,7 @@ export function summarizeYear(
 
   const dividendGross = payouts
     .filter((payout) => payout.isTaxable)
-    .reduce((running, payout) => running.add(payout.grossAmount), ZERO)
+    .reduce((running, payout) => running.add(payout.gross), ZERO)
   const dividendTaxWithheld = payouts.reduce(
     (running, payout) => running.add(payout.incomeTax).add(payout.localTax),
     ZERO,
@@ -152,7 +159,7 @@ export function summarizeYear(
   const nisaGains = nisaCloses.reduce((running, close) => running.add(close.realizedJpy), ZERO)
   const nisaDividends = payouts
     .filter((payout) => !payout.isTaxable)
-    .reduce((running, payout) => running.add(payout.netAmount), ZERO)
+    .reduce((running, payout) => running.add(payout.net), ZERO)
 
   const wins = closes.filter((close) => close.realizedJpy.gt(0)).length
   const losses = closes.filter((close) => close.realizedJpy.lt(0)).length
@@ -198,7 +205,7 @@ export function buildYearOverYear(
 ): YearOverYear {
   const years = new Set<number>()
   for (const close of realized) years.add(taxYearOf(close.settleDate, basis))
-  for (const payout of dividends) years.add(taxYearOf(payout.payDate, basis))
+  for (const payout of dividends) if (yenOf(payout)) years.add(taxYearOf(payout.payDate, basis))
 
   const orderedYears = [...years].sort((earlier, later) => earlier - later)
   const summaries: TaxYearSummary[] = []

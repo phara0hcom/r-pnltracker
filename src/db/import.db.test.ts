@@ -14,8 +14,9 @@
  */
 import iconv from 'iconv-lite'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runEngine } from '../lib/pnl/engine'
+import type * as DividendRates from './dividendRates.service'
 import type * as ImportService from './import.service'
 import type * as TradesService from './trades.service'
 import {
@@ -25,7 +26,11 @@ import {
   TEST_USER,
 } from '~/test/postgres'
 
+const fetchUsdTtb = vi.hoisted(() => vi.fn<(date: string) => Promise<string | null>>())
+vi.mock('~/lib/prices/providers', () => ({ fetchUsdTtb }))
+
 let sql: Pool | undefined
+let dividendRates: typeof DividendRates | undefined
 let imports: typeof ImportService | undefined
 let tradesService: typeof TradesService | undefined
 
@@ -37,6 +42,7 @@ beforeAll(async () => {
 
   // Imported here, not at module scope: `db/index.ts` binds its pool to
   // DATABASE_URL on first load, which `startPostgres` has only just set.
+  dividendRates = await import('./dividendRates.service')
   imports = await import('./import.service')
   tradesService = await import('./trades.service')
 })
@@ -46,6 +52,7 @@ afterAll(stopPostgres)
 beforeEach(async () => {
   if (!containerAvailable) return
   await sql!.query('delete from trades')
+  await sql!.query('delete from dividends')
   await sql!.query('delete from import_batches')
   await sql!.query('delete from instruments')
 })
@@ -386,5 +393,70 @@ describe.skipIf(!containerAvailable)('an execution time across a US restatement'
       before!.id,
     ])
     expect(rows[0]!.is_edited).toBe(false)
+  })
+})
+
+describe.skipIf(!containerAvailable)('a payout from something never traded', () => {
+  const statement = () =>
+    Uint8Array.from(
+      iconv.encode(
+        [
+          '"取引明細（金銭及び有価証券の推移）"',
+          '"受渡年月日","約定年月日","通貨名","取引","商品","摘要・銘柄名","数量","単位","単価","通貨","お預り金の減少","お預り金の増加"',
+          '"","","【ＵＳドル　　（USD ）】","","","","","","","","",""',
+          '"2026/11/30","","","分配金","","米ドルＭＭＦ","","","","","","0.94"',
+        ].join('\r\n'),
+        'Shift_JIS',
+      ),
+    )
+
+  it('imports with an instrument of its own, and only once', async () => {
+    // A dollar MMF is in no trade history and no equity or fund holding, so its
+    // instrument did not exist and the foreign key refused the whole statement.
+    const first = await imports!.commitImport(USER, '20261130_torizan.csv', statement())
+    expect(first.dividendsInserted).toBe(1)
+
+    const { rows } = await sql!.query(
+      `select i.name, i.asset_class, d.currency, d.gross_amount, d.net_amount
+         from dividends d join instruments i on i.id = d.instrument_id`,
+    )
+    expect(rows).toEqual([
+      {
+        name: '米ドルMMF',
+        asset_class: 'FUND',
+        currency: 'USD',
+        gross_amount: '1.18000000',
+        net_amount: '0.94000000',
+      },
+    ])
+
+    const again = await imports!.commitImport(USER, '20261130_torizan.csv', statement())
+    expect(again.dividendsInserted).toBe(0)
+  })
+
+  it('gets its yen tax at the pay-date rate, retried until there is one', async () => {
+    await imports!.commitImport(USER, '20261130_torizan.csv', statement())
+    const stored = async () =>
+      (
+        await sql!.query<{
+          fx_rate: string | null
+          income_tax_jpy: string | null
+          local_tax_jpy: string | null
+        }>('select fx_rate, income_tax_jpy, local_tax_jpy from dividends')
+      ).rows
+
+    fetchUsdTtb.mockReset().mockResolvedValueOnce(null).mockResolvedValue('158.52')
+    expect(await dividendRates!.fillDividendRates(USER)).toBe(1)
+    expect(await stored()).toEqual([{ fx_rate: null, income_tax_jpy: null, local_tax_jpy: null }])
+
+    expect(await dividendRates!.fillDividendRates(USER)).toBe(0)
+    expect(fetchUsdTtb).toHaveBeenLastCalledWith('2026-11-30')
+    expect(await stored()).toEqual([
+      { fx_rate: '158.52000000', income_tax_jpy: '28.00000000', local_tax_jpy: '9.00000000' },
+    ])
+
+    // Fixed once found: nothing is left to look up.
+    await dividendRates!.fillDividendRates(USER)
+    expect(fetchUsdTtb).toHaveBeenCalledTimes(2)
   })
 })

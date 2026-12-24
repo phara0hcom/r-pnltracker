@@ -43,6 +43,13 @@
       "when": 1793626057206,
       "tag": "0005_playbook",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798114298534,
+      "tag": "0006_dividend_fx_rate",
+      "breakpoints": true
     }
   ]
 }

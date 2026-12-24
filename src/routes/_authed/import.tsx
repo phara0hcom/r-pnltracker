@@ -3,6 +3,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import styles from './import.module.scss'
 import { qty } from '~/components/format'
+import { ExportGuide } from '~/components/import/ExportGuide'
 import { PageHeader, Section, Table } from '~/components/screen'
 import { DayOrderList } from '~/components/trades/DayOrderList'
 import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
@@ -254,6 +255,8 @@ function Import() {
           Nothing is sent until you press Upload, and nothing is written until you confirm.
         </p>
       </div>
+
+      <ExportGuide />
 
       {failure ? (
         <div className={styles.failure} role="alert">

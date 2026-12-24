@@ -24,7 +24,7 @@ import {
 } from '../lib/import/plan'
 import { parseTorizan } from '../lib/import/torizan'
 import { detectFormat, parseTradeHistory } from '../lib/import/tradeHistory'
-import { attributeDividends } from '../lib/tax/dividends'
+import { attributeDividends, payoutAssetClass } from '../lib/tax/dividends'
 import {
   dec,
   fromTradeRow,
@@ -492,6 +492,27 @@ export async function commitImport(
       )
 
       const attributed = attributeDividends(plan.newDividends, history)
+
+      // A payout can name something no trade or snapshot has — a dollar MMF is
+      // in neither — and `instrument_id` is a foreign key, so without its own
+      // row that one payout fails the whole statement. Weak, like the snapshots:
+      // an instrument already stored knows more than the cash ledger does.
+      await tx
+        .insert(instruments)
+        .values(
+          dedupe(
+            attributed.map((payout) =>
+              toInstrumentRow({
+                symbol: payout.symbol,
+                name: payout.name,
+                assetClass: payoutAssetClass(payout),
+                currency: payout.currency,
+              }),
+            ),
+          ),
+        )
+        .onConflictDoNothing()
+
       await tx
         .insert(dividends)
         .values(attributed.map((payout) => toDividendRow(userId, payout)))
