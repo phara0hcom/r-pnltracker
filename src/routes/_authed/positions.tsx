@@ -37,6 +37,7 @@ import {
   moneySigned,
   pct,
   pctSigned,
+  priceText,
   qty,
   tone,
   yen,
@@ -115,11 +116,14 @@ function Dual({
 function Quoted({ row, value }: { row: PositionRow; value: string }) {
   return (
     <>
-      {money(value, row.currency)}
+      {priceText(value, row.currency)}
       {row.assetClass === 'FUND' ? <span className={styles.unit}>/万口</span> : null}
     </>
   )
 }
+
+/** A block with no price at all is worth an unknown amount, not ¥0. */
+const noneIsPriced = (total: PositionTotal) => total.unpriced === total.count
 
 const quantityOf = (row: PositionRow) =>
   row.assetClass === 'FUND' ? `${qty(row.quantity)} 口` : qty(row.quantity)
@@ -233,7 +237,7 @@ const COLUMNS: Record<PositionSortKey, PositionColumn> = {
         <Dual usd={row.marketValueUsd} jpy={row.marketValueJpy} />
       ),
     tint: () => styles.strong,
-    total: (total) => yen(total.marketValueJpy),
+    total: (total) => (noneIsPriced(total) ? '—' : yen(total.marketValueJpy)),
   },
   weight: {
     label: 'Weight',
@@ -241,7 +245,7 @@ const COLUMNS: Record<PositionSortKey, PositionColumn> = {
     value: (row) => row.weight,
     cell: (row) => pct(row.weight),
     tint: () => styles.muted,
-    total: (total) => pct(total.weight),
+    total: (total) => (noneIsPriced(total) ? '—' : pct(total.weight)),
     totalTint: () => styles.muted,
   },
   unrealizedJpy: {
@@ -255,7 +259,7 @@ const COLUMNS: Record<PositionSortKey, PositionColumn> = {
         <Dual usd={row.unrealizedUsd} jpy={row.unrealizedJpy} signed title={unrealizedTitle(row)} />
       ),
     tint: (row) => toneClass(row.unrealizedJpy),
-    total: (total) => yenSigned(total.unrealizedJpy),
+    total: (total) => (noneIsPriced(total) ? '—' : yenSigned(total.unrealizedJpy)),
     totalTint: (total) => toneClass(total.unrealizedJpy),
   },
   unrealizedPct: {
@@ -500,7 +504,7 @@ function CardHeading({ heading, className }: { heading: Heading; className: stri
     <div className={className}>
       <HeadingName heading={heading} />
       <span className={styles.cardGroupFigures}>
-        {yen(heading.total.marketValueJpy)}
+        {noneIsPriced(heading.total) ? '—' : yen(heading.total.marketValueJpy)}
         <span className={cx(styles.cardPct, toneClass(heading.total.unrealizedJpy))}>
           {pctSigned(heading.total.unrealizedPct)}
         </span>
@@ -523,14 +527,14 @@ function PositionCards({ rows }: { rows: readonly PositionRow[] }) {
 /** SP: one holding as two lines — what it is and is worth, then how many at what. */
 function PositionCard({ row }: { row: PositionRow }) {
   const isFund = row.assetClass === 'FUND'
-  const avg = `avg ${money(row.avgPriceQuoted, row.currency)}`
+  const avg = `avg ${priceText(row.avgPriceQuoted, row.currency)}`
   const detail = isFund
     ? row.priceQuoted == null
       ? `${quantityOf(row)} · ${avg}`
-      : `${money(row.priceQuoted, row.currency)}/万口 · ${avg}`
+      : `${priceText(row.priceQuoted, row.currency)}/万口 · ${avg}`
     : row.priceQuoted == null
       ? `${qty(row.quantity)} · ${avg}`
-      : `${qty(row.quantity)} × ${money(row.priceQuoted, row.currency)} · ${avg}`
+      : `${qty(row.quantity)} × ${priceText(row.priceQuoted, row.currency)} · ${avg}`
   const tint = toneClass(row.unrealizedJpy)
 
   return (
@@ -577,6 +581,7 @@ function Positions() {
       void navigate({
         search: (prev) => ({ ...prev, ...nextSort(col, sortBy, sortDir) }),
         replace: true,
+        resetScroll: false,
       })
     },
     [navigate, sortBy, sortDir],

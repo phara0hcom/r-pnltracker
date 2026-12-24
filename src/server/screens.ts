@@ -67,10 +67,10 @@ import { buildYearOverYear, type TaxYearBasis } from '~/lib/tax/report'
 /** This user's hand-entered prices, keyed by instrument id. */
 async function overridesFor(userId: string) {
   const rows = await db
-    .select({ instrumentId: priceOverrides.instrumentId, price: priceOverrides.price })
+    .select({ instrumentId: priceOverrides.instrumentId, price: priceOverrides.price, setAt: priceOverrides.setAt })
     .from(priceOverrides)
     .where(eq(priceOverrides.userId, userId))
-  return new Map(rows.map((row) => [row.instrumentId, row.price]))
+  return new Map(rows.map((row) => [row.instrumentId, row]))
 }
 
 /** Attributed dividends, read back from storage rather than re-derived. */
@@ -162,7 +162,7 @@ export const getPositions = createServerFn({ method: 'GET' })
         const cached = priceBySymbol.get(position.symbol)
         const override = overrides.get(instrumentId(position.symbol)) ?? null
         // A manual override always wins over a fetched quote.
-        const currentPrice = override ?? cached?.price ?? null
+        const currentPrice = override?.price ?? cached?.price ?? null
         const isUsd = position.assetClass === 'US_EQUITY'
 
         return {
@@ -177,7 +177,8 @@ export const getPositions = createServerFn({ method: 'GET' })
           avgFxRate: position.avgFxRate.toFixed(2),
           currency: isUsd ? ('USD' as const) : ('JPY' as const),
           currentPrice,
-          priceAsOf: cached?.asOf.toISOString() ?? null,
+          // Of the price shown: a typed one is as old as the typing, not the quote it hides.
+          priceAsOf: (override?.setAt ?? cached?.asOf)?.toISOString() ?? null,
           priceSource: override ? 'MANUAL' : (cached?.source ?? null),
           avgPriceQuoted: quoted(isUsd ? position.avgPriceNative : avgCost, position.assetClass),
           priceQuoted: currentPrice == null ? null : quoted(new Decimal(currentPrice), position.assetClass),
