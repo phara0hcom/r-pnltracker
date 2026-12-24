@@ -47,6 +47,14 @@ describe('resolveExecutedAt', () => {
     expect(input).toEqual({ time: '23:45', dayOffset: -1 })
     expect(resolveExecutedAt('2026-09-04', input)?.toISOString()).toBe('2026-09-03T14:45:00.000Z')
   })
+
+  it('keeps the order across midnight of Friday fills re-dated to the Monday', () => {
+    const before = toTimeInput('2026-11-30', new Date('2026-11-27T14:30:00Z'))
+    const after = toTimeInput('2026-11-30', new Date('2026-11-27T15:10:00Z'))
+    expect(before).toEqual({ time: '23:30', dayOffset: -3 })
+    expect(after).toEqual({ time: '00:10', dayOffset: -2 })
+    expect(resolveExecutedAt('2026-11-30', before)! < resolveExecutedAt('2026-11-30', after)!).toBe(true)
+  })
 })
 
 describe('timeEdit', () => {
@@ -58,7 +66,7 @@ describe('timeEdit', () => {
   })
 
   it('leaves alone a time too far from the trade date to show exactly', () => {
-    const far = { tradeDate: '2026-09-10', executedAt: '2026-09-03T14:45:00.000Z' }
+    const far = { tradeDate: '2026-10-10', executedAt: '2026-09-03T14:45:00.000Z' }
     expect(timeEdit(far, far.tradeDate, shown(far))).toBeUndefined()
   })
 

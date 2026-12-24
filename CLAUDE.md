@@ -258,12 +258,13 @@ without it, real trades silently collapse into one. Re-importing an overlapping 
 
 **Rakuten restates US fills after settlement**, and the trade date is in that hash. A US trade
 exported before it settles is dated by its *US* trading day and priced at a provisional FX rate;
-later exports date the same fill by the JST day, one later, and carry the settlement rate. The
+later exports date the same fill by the JST day, moved to a Tokyo business day, and carry the settlement rate. The
 hash therefore stops matching and the fill is stored twice — which is how CAG, BABA and SEDG
 each ended up with two identical sells in September 2026, and how the engine came to warn
 `close with no open position` on the copy. `planImport` makes a second pass for this: a row
 whose hash is unknown but which matches a stored row on symbol, account, side, quantity, price
-and **受渡日**, differing by exactly one day in 約定日, is the same execution and *updates* that
+and **受渡日**, whose 約定日 is the next day or the next Tokyo business day (a Friday session is
+re-dated to the Monday, past a holiday if there is one), is the same execution and *updates* that
 row rather than being inserted. 受渡日 is the anchor because settlement is T+n business days
 from the trade date, so two genuinely distinct fills cannot share one. The later date wins; an
 older export arriving afterwards is skipped rather than allowed to revert the row.

@@ -16,7 +16,7 @@
  * The trade date is in that hash, and for US trades Rakuten changes it. An
  * export taken before settlement dates the fill by its *US* trading day; once
  * it settles, later exports date the same fill by the JST day it executed on,
- * one day later, and carry the settlement FX rate rather than the provisional
+ * the next day Tokyo is open, and carry the settlement FX rate rather than the provisional
  * one. Three fills were affected in production (CAG, BABA, SEDG, all 2026-09):
  * the hash no longer matched, so the sell was inserted a second time and the
  * engine warned `close with no open position` on the copy. Had the pool been
@@ -25,13 +25,18 @@
  *
  * So `planImport` makes a second pass. A row whose hash is unknown, but which
  * matches a stored row on everything the broker does *not* restate — symbol,
- * account, side, quantity, price and 受渡日 — and differs only by a day in the
- * trade date, is the same execution. Settlement is T+n business days from the
+ * account, side, quantity, price and 受渡日 — and whose trade date moved the way
+ * a restatement moves it, is the same execution. Settlement is T+n business days from the
  * trade date, so two genuinely distinct fills of one instrument cannot share a
  * 受渡日; equal 受渡日 with a different 約定日 is a restatement by construction.
  * The later date wins, being the one Rakuten settles on and reports on the
  * 年間取引報告書; an older export arriving afterwards is skipped rather than
  * allowed to revert the row.
+ *
+ * Usually that move is one day, but a Friday session is Saturday morning in
+ * Tokyo and is re-dated to the Monday, or later still past a holiday. Matching
+ * only a one-day move stored seven SOXL and SOXS fills of Friday 2026-11-27 a
+ * second time as 11-30, with the oversells and wrong P&L described above.
  *
  * ## Settlement
  *
@@ -63,6 +68,7 @@ import type {
   ParseResult,
   TradeSide,
 } from '../domain/types'
+import { isTradingDay, tradingDaysBetween } from '../exit/calendar'
 import { decodeShiftJis } from './decode'
 import { detectFormat } from './tradeHistory'
 
@@ -198,6 +204,19 @@ function executionKey(row: {
 
 const epochDays = (iso: string): number => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000)
 
+/**
+ * Whether two trade dates are one US fill before and after its restatement.
+ *
+ * Either the next calendar day — an export can still date a Friday fill by its
+ * JST Saturday — or the next day Tokyo is open, however far that is. Never the
+ * same date: that is a further execution of a split order.
+ */
+function isRestatedDate(one: string, other: string): boolean {
+  const [from, to] = one < other ? [one, other] : [other, one]
+  if (epochDays(to) - epochDays(from) === 1) return true
+  return isTradingDay(to, 'JP') && tradingDaysBetween(from, to, 'JP') === 1
+}
+
 /** One day's fills of one instrument on one side — what an export lists whole. */
 const dayKey = (row: { tradeDate: string; symbol: string; accountType: AccountType; side: TradeSide }) =>
   [row.tradeDate, row.symbol, row.accountType, row.side].join('\0')
@@ -275,11 +294,7 @@ export function planImport(
         settleDate: trade.settleDate,
       }),
     )
-    // Exactly one day, never zero: same trade date with a different hash is a
-    // further execution of a split order, which must be inserted, not merged.
-    const index =
-      bucket?.findIndex((row) => Math.abs(epochDays(trade.tradeDate) - epochDays(row.tradeDate)) === 1) ??
-      -1
+    const index = bucket?.findIndex((row) => isRestatedDate(trade.tradeDate, row.tradeDate)) ?? -1
     if (index < 0) {
       newTrades.push(trade)
       continue

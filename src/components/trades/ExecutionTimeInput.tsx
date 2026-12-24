@@ -32,6 +32,12 @@ const DAY_OFFSETS: { value: DayOffset; label: string }[] = [
   { value: 1, label: '+1 day' },
 ]
 
+/** The usual three, plus the stored one where a restatement moved 約定日 over a weekend. */
+const offsetsWith = (current: DayOffset) =>
+  DAY_OFFSETS.some((offset) => offset.value === current)
+    ? DAY_OFFSETS
+    : [{ value: current, label: `−${String(Math.abs(current))} days` }, ...DAY_OFFSETS]
+
 export function ExecutionTimeInput({
   tradeDate,
   market,
@@ -87,10 +93,10 @@ export function ExecutionTimeInput({
           value={value.dayOffset}
           aria-label={`Day of ${label}, relative to its trade date`}
           onChange={(event) => {
-            onChange({ ...value, dayOffset: Number(event.target.value) as DayOffset })
+            onChange({ ...value, dayOffset: Number(event.target.value) })
           }}
         >
-          {DAY_OFFSETS.map((offset) => (
+          {offsetsWith(value.dayOffset).map((offset) => (
             <option key={offset.value} value={offset.value}>
               {offset.label}
             </option>

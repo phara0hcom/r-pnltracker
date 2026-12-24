@@ -6,7 +6,8 @@
  * after midnight JST: before settlement Rakuten dates it by the US session,
  * after it by the JST one (see the restatement note in `CLAUDE.md`). So its JST
  * date can be the stored 約定日 or the day after — or, once a restatement moves
- * 約定日 past a time entered before midnight, the day before — and a bare "02:30"
+ * 約定日 past it, some days before, a Friday fill being re-dated to the Monday —
+ * and a bare "02:30"
  * would be ambiguous. The day offset settles which.
  *
  * Funds (投資信託) get no time: they fill at the day's 基準価額, not at a
@@ -17,7 +18,14 @@
 import type { AssetClass, Market } from '../domain/types'
 import { marketOf } from '../domain/types'
 
-export type DayOffset = -1 | 0 | 1
+/** Whole days from 約定日 to the JST date of the fill. */
+export type DayOffset = number
+
+/**
+ * The furthest a restatement moves 約定日: from the last session before Golden
+ * Week or New Year to the next day Tokyo is open.
+ */
+const MAX_RESTATED_DAYS = 12
 
 /** What the time input holds: `HH:MM` in JST, and its day relative to 約定日. */
 export interface TimeInput {
@@ -39,7 +47,7 @@ function addDays(date: string, days: number): string {
   return at.toISOString().slice(0, 10)
 }
 
-/** The instant a JST time on (or a day either side of) `tradeDate` names, or null when it is blank or malformed. */
+/** The instant a JST time on (or days either side of) `tradeDate` names, or null when it is blank or malformed. */
 export function resolveExecutedAt(tradeDate: string, input: TimeInput): Date | null {
   // A date still being typed is as blank as the time: an Invalid Date would throw
   // from the first thing that formats it, mid-render.
@@ -84,12 +92,12 @@ const md = (date: string) => `${String(Number(date.slice(5, 7)))}/${String(Numbe
 export function toTimeInput(tradeDate: string, at: Date | null): TimeInput {
   if (!at) return EMPTY_TIME
   const jst = localParts(at, 'Asia/Tokyo')
-  const offsets: DayOffset[] = [-1, 1]
+  const offset = Math.round((Date.parse(jst.date) - Date.parse(tradeDate)) / 86_400_000)
   return {
     time: `${pad(jst.hour)}:${pad(jst.minute)}`,
     // A trade re-dated by hand may sit further away; the time is kept and the
     // owner sees it against the new date.
-    dayOffset: offsets.find((offset) => jst.date === addDays(tradeDate, offset)) ?? 0,
+    dayOffset: offset <= 1 && offset >= -MAX_RESTATED_DAYS ? offset : 0,
   }
 }
 
@@ -98,8 +106,7 @@ export function toTimeInput(tradeDate: string, at: Date | null): TimeInput {
  * clear it, or undefined to leave it alone.
  *
  * An input the owner did not touch never writes, even if it would resolve to
- * something else. An instant further than a day from 約定日 cannot be shown
- * exactly, and comparing the resolved instant with the stored one would write
+ * something else. An instant too far from 約定日 cannot be shown exactly, and comparing the resolved instant with the stored one would write
  * that difference as if it had been typed — a restatement once moved times a
  * day that way. Moving `date` by hand counts as an edit: the time goes with it.
  */

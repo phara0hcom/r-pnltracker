@@ -240,6 +240,35 @@ describe('broker restatements', () => {
     expect(plan.duplicateTrades).toBe(1)
   })
 
+  /** One production SOXL sell of Friday 2026-11-27, or any fill dated like it. */
+  const soxl = (tradeDate: string, settleDate: string, fxRate: string) =>
+    `"${tradeDate}","${settleDate}","SOXL","DIREXION SEMI BULL 3X","特定","現物","売付","-","-","ＵＳドル",` +
+    `"100","35.8800","3,588.00","${fxRate}","16.14","1.61","3,570.25","-"`
+
+  it.each([
+    ['a Friday, re-dated to the Monday', '2026/11/27', '2026/11/30', '2026/12/2'],
+    ['a Friday before a holiday Monday', '2026/11/20', '2026/11/24', '2026/11/26'],
+    ['a Friday already dated by its JST Saturday', '2026/12/19', '2026/12/21', '2026/12/23'],
+  ])('matches %s', (_, before, after, settles) => {
+    const early = exportOf('a.csv', [soxl(before, settles, '159.160')])
+    const late = exportOf('b.csv', [soxl(after, settles, '159.190')])
+
+    const plan = planImport(late, asStored(early.trades))
+    expect(plan.newTrades).toHaveLength(0)
+    expect(plan.restatedTrades).toHaveLength(1)
+
+    // And the older export, uploaded again afterwards, adds nothing back.
+    const again = planImport(early, asStored(late.trades))
+    expect(again.newTrades).toHaveLength(0)
+    expect(again.restatedTrades).toHaveLength(0)
+  })
+
+  it('does not match a date further off than the next Tokyo business day', () => {
+    const friday = exportOf('a.csv', [soxl('2026/11/27', '2026/12/2', '159.160')])
+    const tuesday = exportOf('b.csv', [soxl('2026/12/1', '2026/12/2', '159.190')])
+    expect(planImport(tuesday, asStored(friday.trades)).newTrades).toHaveLength(1)
+  })
+
   it('leaves a hand-corrected row alone', () => {
     const stored = asStored(beforeSettlement().trades, { isEdited: true })
     const plan = planImport(afterSettlement(), stored)
