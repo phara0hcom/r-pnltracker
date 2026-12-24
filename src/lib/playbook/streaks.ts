@@ -389,8 +389,7 @@ export function pairTypedLegs(
  *
  * Linked: from the position's own streak. Awaiting import: from the typed
  * legs — otherwise a position opened from scratch reads `POSITION_CLOSED`
- * until its trades arrive, and the notifier pushes a spurious change when
- * they do, the first evaluation having only seeded silently.
+ * until its trades arrive.
  */
 export function planShares(
   streak: HoldingStreak | null,

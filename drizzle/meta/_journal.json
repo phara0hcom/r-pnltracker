@@ -50,6 +50,13 @@
       "when": 1798114298534,
       "tag": "0006_dividend_fx_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798115543728,
+      "tag": "0007_drop_push_notifications",
+      "breakpoints": true
     }
   ]
 }

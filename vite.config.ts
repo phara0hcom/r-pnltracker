@@ -18,11 +18,9 @@ const SERVER_ONLY = [
   /\/src\/db\//,
   /\/src\/lib\/auth\.ts$/,
   /\/src\/lib\/import\/decode\.ts$/,
-  // The only module that imports `web-push` — see its own header.
-  /\/src\/lib\/notifications\/webpush\.ts$/,
   // Not `better-auth`: its `dist/client` half is the browser SDK and belongs
   // in the client bundle. `src/lib/auth.ts` above is the server instance.
-  /\/node_modules\/(pg|pg-pool|pg-protocol|pg-types|drizzle-orm|iconv-lite|web-push)\//,
+  /\/node_modules\/(pg|pg-pool|pg-protocol|pg-types|drizzle-orm|iconv-lite)\//,
   // Images upload through a server function, so the browser needs no Blob code at all.
   /\/node_modules\/@vercel\/blob\//,
   /*

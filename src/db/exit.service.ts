@@ -127,23 +127,6 @@ export async function listExitRules(
 }
 
 /**
- * Every live plan against one instrument, whichever user owns it.
- *
- * Unscoped by user, like `barsFor` — the webhook's notify path knows only the
- * instrument a bar just arrived for, not who is asking. Callers group the
- * result by `userId` themselves.
- */
-export async function listExitRulesForInstrument(instrumentId: string): Promise<ExitRuleRecord[]> {
-  const rows = await db
-    .select({ rule: exitRules, instrument: instruments })
-    .from(exitRules)
-    .innerJoin(instruments, eq(exitRules.instrumentId, instruments.id))
-    .where(and(eq(exitRules.instrumentId, instrumentId), isNull(exitRules.archivedAt)))
-
-  return rows.map(toRecord)
-}
-
-/**
  * One plan by id, archived or not, scoped to its owner.
  *
  * The `userId` condition is what makes this safe to call with an id straight

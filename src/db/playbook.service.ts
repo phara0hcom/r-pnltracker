@@ -654,7 +654,7 @@ export async function archiveJournalEntry(userId: string, id: string): Promise<v
 
 /**
  * Removes the position and its annotations. A plan it owned outlives it, unlinked
- * and archived: left live it would go on pushing notifications about a position
+ * and archived: left live it would go on giving recommendations for a position
  * that no longer exists. The trades stay, and their memos show again.
  *
  * Its images' rows go with it by cascade, which would strand their blobs, so the

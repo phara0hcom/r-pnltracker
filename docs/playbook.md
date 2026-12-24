@@ -58,7 +58,7 @@ unset or too short.
 
 | Plan | Who has one | What it does |
 |---|---|---|
-| Live | A real position opened from a holding or scratch | An `exit_rules` row: feed, ladder, recommendation and push |
+| Live | A real position opened from a holding or scratch | An `exit_rules` row: feed, ladder and recommendation |
 | Static | Paper positions and past trades | Stop, Target 1 and extra targets, for risk and R only |
 | Archived | A position whose live plan was retired | Read-only; its stop still gives the position its R |
 
@@ -70,17 +70,10 @@ stored bars; see `docs/exit-rules.md`.
 offer *Archive exit plan*. A read never archives. Opening a new position on the same
 pool archives the old plan in the same transaction when its position is over.
 
-**Plans from before the Playbook** have no `journal_id`. They keep evaluating and
-pushing, with their notification landing on `/playbook`. The Playbook offers *File N
+**Plans from before the Playbook** have no `journal_id`. They keep evaluating.
+The Playbook offers *File N
 existing exit plans*, which gives each a position anchored to its streak; a plan with
 no streak to file under is listed there to archive.
-
-## Notifications
-
-A push fires when a live plan's recommendation changes, and lands on
-`/playbook/<journal_id>`, or `/playbook` without one. Clicking brings forward a window
-already on that position; otherwise an open window is sent there rather than a second
-one opened.
 
 ## Scores and setup statistics
 

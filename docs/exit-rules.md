@@ -362,55 +362,6 @@ reported.** In the case this is written for — TradingView still delivering to 
 rotated URL — that string is the previous real secret, so only the fact of a
 refusal and the verb it refused are recorded.
 
-## 4.4 Push notifications on a recommendation change
-
-A subscribed browser gets an OS notification whenever a plan's suggested
-action changes — `Hold` → `Move to breakeven`, `Trail active` → `Take
-partial`, any transition, of any severity — even when the app is closed. This
-is Web Push, not the plain in-page `Notification` API: the framework's most
-likely failure mode is a lapsed alert (§1.3), and the moment a bar actually
-lands and changes something is almost always market close, when nobody has
-the app open.
-
-**A notification lands on the plan's position**, `/playbook/<journal_id>`, or on
-`/playbook` for a plan not yet filed. A window already there is brought forward;
-otherwise an open window is sent there, so a second position's notification does
-not open a second window. A notification sent before this names `/exits`, which
-redirects.
-
-**There is no separate recalculation.** The webhook's own `processDelivery`
-(§4.2) already resolves the instrument a bar belongs to; once the bar is
-stored, `notifyExitActionChanges` re-runs `assess()` for every live plan
-against that instrument, exactly as the Playbook would, and diffs the result
-against `exit_action_state` — a small table holding only the last action kind
-a plan was evaluated at. That table is deliberately *not* a column on
-`exit_rules`: everything on that table is a locked entry fact, and this value
-is the opposite, expected to change on nearly every delivery. Keeping it
-separate means nothing in `assess()`'s own input path can ever read it by
-accident — the framework's "replayed, never re-read" rule for path-dependent
-state stays true by construction, not by discipline.
-
-**A plan's first-ever evaluation never notifies.** An absent row means "never
-seen", and the first observation only seeds it — otherwise shipping this
-would fire once for every open plan, and every new plan would notify on its
-first bar. The same silence covers a plan with nobody subscribed yet: the
-state still advances, so subscribing later does not deliver a backlog of
-every change that happened while no one was listening.
-
-**A transient send failure is retried; a dead subscription is pruned.**
-Sending is unconditional-retry, not fire-and-forget: `exit_action_state` only
-advances once at least one device actually received the push, so a network
-blip to the push service is retried on the *next* delivery rather than
-silently dropping a stop-out. A `404`/`410` from the push service, by
-contrast, means that endpoint is gone for good, and is deleted immediately.
-
-**Setup**: generate a key pair once with `npx web-push generate-vapid-keys`,
-set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` /
-`VITE_VAPID_PUBLIC_KEY` (see `.env.example`), then enable notifications from
-**Settings → Notifications** on each device. Unset, the feature is simply
-off — the toggle says so rather than failing silently, the same contract as
-`TRADINGVIEW_WEBHOOK_SECRET`.
-
 ---
 
 ## 5. Edge cases handled
@@ -501,7 +452,7 @@ a zero-share sale.
 | `src/db/prices.service.ts` | Publishing a bar close into the shared price cache |
 | `src/lib/prices/feed.ts` | Which asset classes a feed close may be published for |
 | `src/server/exit.ts` | Server functions for the framework's settings |
-| `src/server/exitPosition.ts` | A plan's holding facts and `evaluateExitRule`, shared by the Playbook and the notifier |
+| `src/server/exitPosition.ts` | A plan's holding facts and `evaluateExitRule`, for the Playbook |
 | `src/routes/_authed/exits.tsx` | Redirects the old address to `/playbook` |
 | `src/routes/_authed/playbook.index.tsx` | *Needs action*, the table, and filing plans from before the Playbook |
 | `src/routes/_authed/playbook.$journalId.tsx` | One position, with its plan's recommendation and archive |
@@ -510,11 +461,6 @@ a zero-share sale.
 | `src/components/exits/ExitSettingsForm.tsx`, `WebhookWarning.tsx` | The settings form, and the warning on an unusable secret |
 | `src/components/playbook/LivePlanFigures.tsx` | One plan's levels and facts in full, read-only |
 | `src/components/playbook/OpenPositionDialog.tsx`, `PositionDialogs.tsx` | Opening a plan with its position, and correcting one |
-| `src/lib/notifications/exitActionNotice.ts` | Change detection and push payload shaping — pure |
-| `src/lib/notifications/webpush.ts` | The only module that imports `web-push` |
-| `src/db/notifications.service.ts` | Push subscriptions and `exit_action_state` storage |
-| `src/server/exitNotifications.ts` | Re-evaluates and pushes on a webhook delivery |
-| `src/components/notifications/PushNotificationSettings.tsx` | The Settings toggle |
 | `src/sw/sw.ts` | Shows a push, and sends a click to the plan's position |
 
 `src/lib/exit/` is pure and DB-free like the rest of `lib/`, so the whole rule

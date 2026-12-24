@@ -98,8 +98,6 @@ already-formatted strings (`Decimal` → string) and the components only render 
 | `src/lib/observability/scrub.ts` | the single gate for everything reported to Sentry — pure, unit-tested |
 | `src/lib/offline/policy.ts` | what the service worker saves, never touches, and expires — pure, unit-tested |
 | `src/sw/sw.ts` | the service worker's event glue; bundled by the `serviceWorker()` plugin |
-| `src/lib/notifications/exitActionNotice.ts` | pure change detection + push payload shaping for exit-rule alerts |
-| `src/server/exitNotifications.ts` | re-evaluates and pushes on a webhook delivery — no `createServerFn` export |
 | `src/lib/playbook/streaks.ts` | holding streaks — what a Playbook position *is*; anchors, legs, linking |
 | `src/lib/playbook/score.ts` / `stats.ts` / `paper.ts` | position score, setup statistics, paper results — never stored |
 | `src/db/playbook.service.ts` | setups, positions and leg annotations; only anchors and annotations are stored |
@@ -108,7 +106,7 @@ already-formatted strings (`Decimal` → string) and the components only render 
 | `src/server/playbookView.ts` | the Playbook's reads, kept out of client-reachable modules like `server/engine.ts` |
 | `src/components/playbook/SetupFields.tsx` / `SetupDialog.tsx` | a setup's form, one row per criterion so a rename keeps its id; create, edit and archive |
 | `src/components/playbook/RankedTrades.tsx` | a setup's best and worst trades, one `ImageGallery` per trade |
-| `src/server/exitPosition.ts` | a plan's holding facts and `evaluateExitRule`, shared by the Playbook and the notifier |
+| `src/server/exitPosition.ts` | a plan's holding facts and `evaluateExitRule`, for the Playbook |
 | `src/db/imageStore.ts` | the one place that stores images: `put` / `get` / `del` over Blob, local disk or disabled |
 | `src/lib/playbook/images.ts` | magic bytes, the upload cap, pathnames, grouping, placeholder wording — pure and client-safe |
 | `src/server/imageResponse.ts` | what `/api/images/$id` answers: session, ownership, headers |
@@ -191,7 +189,7 @@ derivation and sources.
 - **A filed plan reads its own position, not its pool.** `holdingFacts` takes shares from the
   position's streak once linked and its typed legs while awaiting import (`planShares`), for all
   callers of `evaluateExitRule`. Otherwise a position opened from scratch reads
-  `POSITION_CLOSED` until its trades arrive, and the notifier pushes a spurious change when they do.
+  `POSITION_CLOSED` until its trades arrive.
 - **Setup statistics count live positions only, and real and paper apart.** An archived position
   counts nowhere and shows on no screen, as on `/playbook`. An archived setup leaves the Setups page
   and takes no new positions, but its positions keep it, and its name is free for a new one: the
@@ -226,10 +224,6 @@ derivation and sources.
   stored bars rather than mutated — a poisoned high-water mark on a one-way ratchet is
   uncorrectable. Trading-day maths compares exchange-local dates on both sides. See
   `docs/exit-rules.md`.
-- **`exit_action_state` is a comparison memo, not framework state.** It holds only the
-  action kind a plan was last evaluated at, so a push notification can fire on a real
-  change. Nothing in `assess()`'s input path may ever read it — that is what keeps it
-  from becoming the incrementally-mutated state the framework forbids above.
 
 `src/lib/pnl/reconcile.test.ts` replays the engine against 10 month-end 取引残高報告書
 snapshots. It is the strongest correctness check in the repo — a cost-basis or ordering bug
@@ -302,9 +296,7 @@ host), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIE
 `TRADINGVIEW_WEBHOOK_SECRET` (24+ chars; forms the `/api/tv/<secret>` path — unset disables
 the exit-rules feed rather than failing), `SENTRY_DSN` / `VITE_SENTRY_DSN` (unset disables
 reporting; the `VITE_` half is inlined at build time, so changing it on Vercel needs a
-redeploy), `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` / `VITE_VAPID_PUBLIC_KEY`
-(unset disables exit-rule push notifications — generate with `npx web-push generate-vapid-keys`),
-`BLOB_STORE_ID` (set by connecting the private Blob store; authenticates by OIDC on Vercel, and
+redeploy), `BLOB_STORE_ID` (set by connecting the private Blob store; authenticates by OIDC on Vercel, and
 nothing goes in `.env`) or `BLOB_READ_WRITE_TOKEN` (optional static token, to reach the real store
 from a local run — never `vercel env pull`, which replaces `.env`). With neither, images go to a
 gitignored `.images/` locally and are disabled on Vercel,

@@ -7,7 +7,6 @@ import { EXIT_SETTINGS_ANCHOR } from '~/components/exits/settingsAnchor'
 import { WebhookWarning } from '~/components/exits/WebhookWarning'
 import { ASSET_LABEL } from '~/components/format'
 import { InstrumentLink } from '~/components/InstrumentLink'
-import { PushNotificationSettings } from '~/components/notifications/PushNotificationSettings'
 import { Empty, PageHeader, Section, Table } from '~/components/screen'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
 import { PendingButton } from '~/components/ui/Spinner'
@@ -312,13 +311,6 @@ function Settings() {
             void queryClient.invalidateQueries()
           }}
         />
-      </Section>
-
-      <Section
-        title="Notifications"
-        description="A browser notification whenever an exit-rule recommendation changes — sent even when the app is closed."
-      >
-        <PushNotificationSettings />
       </Section>
     </>
   )
