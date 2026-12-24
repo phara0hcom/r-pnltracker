@@ -113,6 +113,9 @@ export function NewTradeDialog({
         setErrors(result.errors ?? { _: 'Could not save.' })
       }
     },
+    onError: (error) => {
+      setErrors({ _: error.message || 'Could not save.' })
+    },
   })
 
   const set = <K extends keyof Form>(key: K) => (value: Form[K]) => {
@@ -222,7 +225,7 @@ export function NewTradeDialog({
                   }}
                 />
               </FormField>
-              <FormField label="Settle date" error={errors.settleDate} hint="Defaults to T+2">
+              <FormField label="Settle date" error={errors.settleDate} hint="Defaults to 2 business days on">
                 <input
                   type="date"
                   className={styles.input}

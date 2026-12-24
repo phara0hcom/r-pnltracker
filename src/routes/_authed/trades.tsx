@@ -303,11 +303,10 @@ function TradesScreen() {
 
       {isPending ? (
         <p className={styles.empty}>Loading trades…</p>
-      ) : filtered.length === 0 ? (
-        <p className={styles.empty}>No trades match these filters.</p>
       ) : (
         <TradesTable
           rows={pageRows}
+          empty={rows.length === 0 ? 'No trades yet. Import them, or add one by hand.' : 'No trades match these filters.'}
           redundant={redundant}
           filters={isMobile ? filters : null}
           activeFilters={activeFilters}

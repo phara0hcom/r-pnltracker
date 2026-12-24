@@ -129,6 +129,15 @@ describe('construction', () => {
     expect(buildManualTrade(parse()).settleDate).toBe('2026-07-03')
   })
 
+  it('counts Tokyo business days, so a sale at the year end settles in January', () => {
+    expect(buildManualTrade(parse({ tradeDate: '2026-12-25' })).settleDate).toBe('2026-12-29')
+    expect(buildManualTrade(parse({ tradeDate: '2026-12-29' })).settleDate).toBe('2027-01-04')
+  })
+
+  it('files a ticker typed in lower case under the one it already has', () => {
+    expect(buildManualTrade(parse({ symbol: '130a' })).symbol).toBe('130A')
+  })
+
   it('honours an explicit settlement date', () => {
     expect(buildManualTrade(parse({ settleDate: '2026-07-06' })).settleDate).toBe('2026-07-06')
   })
