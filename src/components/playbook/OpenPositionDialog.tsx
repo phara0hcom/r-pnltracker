@@ -220,7 +220,13 @@ export function OpenPositionDialog({
   }
   useDialogHistory(open, close)
   const today = useToday()
-  const options = useQuery({ queryKey: ['playbook', 'options'], queryFn: () => getOpenOptions(), enabled: open })
+  const options = useQuery({
+    queryKey: ['playbook', 'options'],
+    queryFn: () => getOpenOptions(),
+    enabled: open,
+    // Said here, where it can be tried again: the page behind is still good.
+    throwOnError: false,
+  })
 
   const [step, setStep] = useState(0)
   const [source, setSource] = useState<Source>('HOLDING')
@@ -459,6 +465,21 @@ export function OpenPositionDialog({
                     </div>
                   </fieldset>
 
+                  {options.isError ? (
+                    <p className={styles.note} role="alert">
+                      Your holdings and setups could not be loaded.{' '}
+                      <button
+                        type="button"
+                        className={cx(styles.secondary, styles.small)}
+                        onClick={() => {
+                          void options.refetch()
+                        }}
+                      >
+                        Try again
+                      </button>
+                    </p>
+                  ) : null}
+
                   {source === 'HOLDING' ? (
                     <>
                       <CandidateList
@@ -466,7 +487,7 @@ export function OpenPositionDialog({
                         candidates={options.data?.holdings ?? []}
                         chosen={anchor}
                         onChoose={choose}
-                        empty={options.isPending ? 'Loading…' : 'Every open holding is already in the Playbook.'}
+                        empty={options.isPending ? 'Loading…' : options.isError ? 'Not loaded.' : 'Every open holding is already in the Playbook.'}
                       />
                       {picked ? entryFields : null}
                     </>
@@ -479,7 +500,7 @@ export function OpenPositionDialog({
                         candidates={options.data?.pastTrades ?? []}
                         chosen={anchor}
                         onChoose={choose}
-                        empty={options.isPending ? 'Loading…' : 'Every closed trade is already in the Playbook.'}
+                        empty={options.isPending ? 'Loading…' : options.isError ? 'Not loaded.' : 'Every closed trade is already in the Playbook.'}
                       />
                       {picked?.prefill ? (
                         <p className={styles.note}>The stop comes from the archived exit plan over this trade.</p>

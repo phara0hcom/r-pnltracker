@@ -38,13 +38,14 @@ export function getRouter() {
         // that fetches through a query waiting for a network that is not coming.
         networkMode: 'offlineFirst',
         /*
-         * A screen opened offline whose data was never saved goes to `ErrorPage`,
-         * which says so. Left to render, several screens would show their empty
-         * state — "No open positions to price" — which is a false statement, not
-         * a missing one. Only when there is no data at all: a background refetch
-         * that fails must not take down a screen that is showing figures.
+         * A screen whose data could not be had goes to `ErrorPage`, which says
+         * so. Left to render, several screens would show their empty state — "No
+         * open positions to price" — which is a false statement, not a missing
+         * one, or "Loading…" for good. Only when there is no data at all: a
+         * background refetch that fails must not take down a screen that is
+         * showing figures. A query inside a dialog opts out and says it there.
          */
-        throwOnError: (error, query) => query.state.data === undefined && failedOffline(error),
+        throwOnError: (_error, query) => query.state.data === undefined,
       },
       mutations: {
         // Fail, never queue. A paused edit lives only in memory, is lost on
@@ -59,6 +60,14 @@ export function getRouter() {
     context: { queryClient },
     defaultPreload: 'intent',
     scrollRestoration: true,
+    /*
+     * Coming back to a screen waits for its data rather than showing the last
+     * copy while it reloads. A screen seeds its query from the loader, and the
+     * query takes whatever it is given first as fresh for five minutes: after a
+     * longer absence that was the copy from before the owner's edits, and saving
+     * from it wrote the old values back.
+     */
+    defaultStaleReloadMode: 'blocking',
     // The browser's history, made so an open dialog can take Back for itself
     // without the router reloading the screen — see `historyWithDialogs`.
     // The server keeps the router's own memory history.

@@ -24,9 +24,8 @@ export function PendingButton({
   return (
     <button
       {...rest}
-       
       type={type}
-      disabled={disabled ?? pending}
+      disabled={pending || disabled === true}
       aria-busy={pending || undefined}
       className={cx(className, pending && styles.button)}
     >

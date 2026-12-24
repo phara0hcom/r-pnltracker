@@ -54,7 +54,7 @@ export function ConfirmButton({
   return (
     <button
       type="button"
-      disabled={disabled ?? pending}
+      disabled={pending || disabled === true}
       aria-busy={pending || undefined}
       title={title}
       className={cx(

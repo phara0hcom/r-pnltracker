@@ -79,6 +79,8 @@ function TradesScreen() {
   const { data: ledger } = useQuery({
     queryKey: ['cash-ledger'],
     queryFn: () => listCashLedger(),
+    // Only the export needs it, and stays disabled without it.
+    throwOnError: false,
   })
 
   // Stable identities: `TradesTable` memoises its body against these, so a

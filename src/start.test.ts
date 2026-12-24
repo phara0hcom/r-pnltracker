@@ -74,6 +74,6 @@ describe('start instance', () => {
   it('traces and times every server function', async () => {
     const options = await startInstance.getOptions()
 
-    expect(options.functionMiddleware).toHaveLength(2)
+    expect(options.functionMiddleware).toHaveLength(3)
   })
 })

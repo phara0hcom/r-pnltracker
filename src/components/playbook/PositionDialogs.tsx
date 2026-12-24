@@ -581,9 +581,25 @@ export function LinkDialog({ position, onClose }: { position: PositionDetail; on
 
 /** `LinkDialog` from a list, which holds rows: loads the full position only when it opens. */
 export function LinkLoader({ id, onClose }: { id: string; onClose: () => void }) {
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: ['playbook', 'position', id],
     queryFn: () => getPosition({ data: { id } }),
+    throwOnError: false,
   })
-  return data ? <LinkDialog position={data} onClose={onClose} /> : null
+  if (data) return <LinkDialog position={data} onClose={onClose} />
+  return (
+    <Frame open onClose={onClose} title="Link trades" description={isError ? 'This position could not be loaded.' : 'Loading…'}>
+      {isError ? (
+        <button
+          type="button"
+          className={styles.secondary}
+          onClick={() => {
+            void refetch()
+          }}
+        >
+          Try again
+        </button>
+      ) : null}
+    </Frame>
+  )
 }

@@ -256,9 +256,12 @@ export function PlanPreview({
     enabled: form.supportLevel.trim() !== '',
     placeholderData: keepPreviousData,
     gcTime: 0,
+    // A preview that fails must not take the half-filled form down with it.
+    throwOnError: false,
   })
 
   if (form.supportLevel.trim() === '') return <p className={styles.note}>Set a support level to see the stop and risk.</p>
+  if (preview.isError) return <p className={styles.note}>The preview could not be loaded.</p>
   const answer = preview.data
   if (!answer) return null
   if (!answer.ok) return <p className={styles.note}>{answer.message}</p>

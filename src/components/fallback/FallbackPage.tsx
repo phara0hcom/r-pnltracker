@@ -13,7 +13,7 @@ export function FallbackPage({
 }: {
   title: string
   message: string
-  /** Offered only where trying again can work — a lost connection, not a bug. */
+  /** Offered where trying again can work: a lost connection, or a server that failed. */
   onRetry?: () => void
 }) {
   return (
