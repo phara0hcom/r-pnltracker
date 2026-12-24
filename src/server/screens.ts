@@ -1046,7 +1046,8 @@ export const getCalendar = createServerFn({ method: 'GET' })
     // sum of the figures the dialog lists above it.
     const cashOf = (list: readonly CalendarTrade[], opening: boolean) =>
       list
-        .filter((trade) => OPENING_SIDES.includes(trade.side) === opening)
+        // A 再投資 buys units with a distribution: no cash leaves the account.
+        .filter((trade) => trade.side !== 'REINVEST' && OPENING_SIDES.includes(trade.side) === opening)
         .reduce((sum, trade) => sum.add(trade.amountJpy), ZERO)
         .toFixed(0)
     const days: CalendarDay[] = []

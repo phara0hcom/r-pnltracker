@@ -562,3 +562,11 @@
     height: 44px;
   }
 }
+
+.unsaved {
+  padding: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-loss);
+  background-color: var(--color-loss-dim);
+  border-radius: var(--radius-md);
+}
