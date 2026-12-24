@@ -3,11 +3,12 @@
  * server-side — a successful Google login from another account is still refused.
  */
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import styles from './signin.module.scss'
 import { GoogleMark } from '~/components/icons/GoogleMark'
 import { clearSavedCopies } from '~/components/offline/offlineStore'
+import { PendingButton } from '~/components/ui/Spinner'
 import { signIn } from '~/lib/auth-client'
 import { getSessionUser } from '~/lib/session'
 
@@ -26,6 +27,7 @@ export const Route = createFileRoute('/signin')({
 
 function SignIn() {
   const { redirect: redirectTo, error } = Route.useSearch()
+  const [starting, setStarting] = useState(false)
 
   // Rendering at all means there is no session — signed out here or elsewhere,
   // expired, or refused — so nothing saved under the last one stays behind.
@@ -52,19 +54,25 @@ function SignIn() {
           </p>
         ) : null}
 
-        <button
-          type="button"
+        <PendingButton
           className={styles.googleButton}
+          pending={starting}
           onClick={() => {
-            void signIn.social({
-              provider: 'google',
-              callbackURL: redirectTo ?? '/dashboard',
-            })
+            setStarting(true)
+            // Success leaves for Google, so only a refusal needs the button back.
+            signIn
+              .social({ provider: 'google', callbackURL: redirectTo ?? '/dashboard' })
+              .then((result) => {
+                if (result.error) setStarting(false)
+              })
+              .catch(() => {
+                setStarting(false)
+              })
           }}
         >
-          <GoogleMark />
+          {starting ? null : <GoogleMark />}
           Continue with Google
-        </button>
+        </PendingButton>
 
         <p className={styles.note}>Access is restricted to a single authorised account.</p>
       </main>

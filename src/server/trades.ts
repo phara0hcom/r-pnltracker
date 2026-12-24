@@ -9,6 +9,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { eq } from 'drizzle-orm'
 import { authed } from './middleware'
 import { db } from '~/db'
+import { saveTradeNote, sharedNotesFor } from '~/db/playbook.service'
 import { cashMovements, dividends, instruments } from '~/db/schema'
 import {
   createManualTrade,
@@ -16,6 +17,7 @@ import {
   listTrades,
   restoreTrade,
   setDayOrder,
+  setExecutionTimes,
   updateTrade,
   type DayOrderResult,
 } from '~/db/trades.service'
@@ -75,7 +77,12 @@ export interface TradeRow {
   isSettled: boolean
   origin: 'IMPORT' | 'MANUAL'
   isEdited: boolean
+  /** Its leg's note when it belongs to a Playbook position, else its own memo. */
   memo: string | null
+  /** The Playbook position it belongs to, if any. */
+  journalId: string | null
+  /** ISO instant the owner entered, or null. Funds never have one. */
+  executedAt: string | null
 }
 
 /** The part of a row that comes from the engine's closing event rather than the trade. */
@@ -94,6 +101,7 @@ export const listTradeRows = createServerFn({ method: 'GET' })
   .handler(async ({ context }): Promise<TradeRow[]> => {
     const records = await listTrades(context.userId)
     const engine = runEngine(records.map((r) => r.trade))
+    const shared = await sharedNotesFor(context.userId, records)
 
     // Realized P&L belongs to a closing event, not a trade row. Each event
     // carries the trade that closed it, so a row finds its own close even when
@@ -116,7 +124,7 @@ export const listTradeRows = createServerFn({ method: 'GET' })
       })
     }
 
-    return records.map(({ id, trade, origin, isEdited, memo }) => {
+    return records.map(({ id, trade, origin, isEdited, memo, executedAt }) => {
       // A fund's per 10,000 口, the number Rakuten shows; the edit form takes it
       // back in that unit (`buildManualTrade`), so an edit round-trips it.
       const displayPrice = quotedPrice(trade.unitPrice, trade.assetClass).toFixed()
@@ -149,7 +157,9 @@ export const listTradeRows = createServerFn({ method: 'GET' })
         isSettled: trade.isSettled,
         origin,
         isEdited,
-        memo,
+        memo: shared.has(id) ? shared.get(id)!.note || null : memo,
+        journalId: shared.get(id)?.journalId ?? null,
+        executedAt: executedAt?.toISOString() ?? null,
       }
     })
   })
@@ -161,15 +171,36 @@ export interface MutationResult {
   id?: string
 }
 
+/**
+ * Save an edited row.
+ *
+ * `patch` is left out when only the time changed: an execution time is not a
+ * correction of Rakuten's figures, and going through `updateTrade` would mark
+ * the row edited for it. `note` goes the same way, to the trade's memo or its
+ * Playbook leg: writing a note never marks a trade edited either.
+ */
 export const saveTrade = createServerFn({ method: 'POST' })
   .middleware([authed])
-  .validator((data: { id: string; patch: ManualTradeInput }) => data)
+  .validator(
+    (data: { id: string; patch?: ManualTradeInput; executedAt?: string | null; note?: string | null }) => data,
+  )
   .handler(async ({ data, context }): Promise<MutationResult> => {
-    const parsed = validateManualTrade(data.patch)
-    if (!parsed.ok) return { ok: false, errors: parsed.errors }
-
-    const saved = await updateTrade(context.userId, data.id, parsed.value)
-    return { ok: true, id: saved.id }
+    if (data.note && data.note.length > 2000) return { ok: false, errors: { memo: 'Too long.' } }
+    let at: Date | null | undefined
+    if (data.executedAt !== undefined) {
+      at = data.executedAt === null ? null : new Date(data.executedAt)
+      if (at && Number.isNaN(at.getTime())) {
+        return { ok: false, errors: { executedAt: 'Not a time.' } }
+      }
+    }
+    if (data.patch) {
+      const parsed = validateManualTrade(data.patch)
+      if (!parsed.ok) return { ok: false, errors: parsed.errors }
+      await updateTrade(context.userId, data.id, parsed.value)
+    }
+    if (at !== undefined) await setExecutionTimes(context.userId, new Map([[data.id, at]]))
+    if (data.note !== undefined) await saveTradeNote(context.userId, data.id, data.note)
+    return { ok: true, id: data.id }
   })
 
 export const addTrade = createServerFn({ method: 'POST' })

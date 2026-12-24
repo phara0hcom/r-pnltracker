@@ -100,6 +100,23 @@ already-formatted strings (`Decimal` → string) and the components only render 
 | `src/sw/sw.ts` | the service worker's event glue; bundled by the `serviceWorker()` plugin |
 | `src/lib/notifications/exitActionNotice.ts` | pure change detection + push payload shaping for exit-rule alerts |
 | `src/server/exitNotifications.ts` | re-evaluates and pushes on a webhook delivery — no `createServerFn` export |
+| `src/lib/playbook/streaks.ts` | holding streaks — what a Playbook position *is*; anchors, legs, linking |
+| `src/lib/playbook/score.ts` / `stats.ts` / `paper.ts` | position score, setup statistics, paper results — never stored |
+| `src/db/playbook.service.ts` | setups, positions and leg annotations; only anchors and annotations are stored |
+| `src/lib/playbook/position.ts` | one position as the screens read it — status, result, R, score — and the shared note |
+| `src/lib/playbook/plan.ts` | a plan's levels before there is a plan: the dialog's preview and every static plan |
+| `src/server/playbookView.ts` | the Playbook's reads, kept out of client-reachable modules like `server/engine.ts` |
+| `src/components/playbook/SetupFields.tsx` / `SetupDialog.tsx` | a setup's form, one row per criterion so a rename keeps its id; create, edit and archive |
+| `src/components/playbook/RankedTrades.tsx` | a setup's best and worst trades, one `ImageGallery` per trade |
+| `src/server/exitPosition.ts` | a plan's holding facts and `evaluateExitRule`, shared by the Playbook and the notifier |
+| `src/db/imageStore.ts` | the one place that stores images: `put` / `get` / `del` over Blob, local disk or disabled |
+| `src/lib/playbook/images.ts` | magic bytes, the upload cap, pathnames, grouping, placeholder wording — pure and client-safe |
+| `src/server/imageResponse.ts` | what `/api/images/$id` answers: session, ownership, headers |
+| `src/components/playbook/heldImages.ts` | images waiting to upload or that failed; shared by the dialog and the position page, memory only |
+| `src/components/playbook/ImageGallery.tsx` / `ImageLightbox.tsx` | thumbnails and the lightbox layer; know nothing about positions |
+| `src/components/playbook/LivePlanFigures.tsx` | a live plan's levels and facts in full, on the position page |
+| `src/components/exits/` | what the Playbook and Settings share from the framework: `ExitLadder`, `ExitFlags`, `ExitSettingsForm`, `WebhookWarning` |
+| `src/routes/_authed/exits.tsx` | a redirect to `/playbook`, for bookmarks and notifications already sent |
 
 Every server function touching user data must `.middleware([authed])`. The typed
 `context.userId` means a handler that forgets the check does not compile.
@@ -150,6 +167,43 @@ derivation and sources.
   of units than before is refused before writing. Rakuten itself counts a day's
   buys first (SOXL and 5713 in September 2026 both show it), so a hand-set order
   moves a day's figures away from the broker's.
+- **`trades.executed_at` is an optional instant the owner types in JST** on the
+  import preview or the Trades edit row (`lib/import/executionTime.ts`) — never
+  for funds. It only *suggests* a day's order: the order is still confirmed by
+  hand and stored in `day_sequence`, which the engine alone reads. An input is
+  written only if the owner changed it (`timeEdit`), and a restated time before
+  midnight JST reads as −1 day against its new 約定日. It survives
+  restatement and settlement because those updates name their columns; a day
+  regrouped at settlement carries it over only when every replaced fill shared it.
+- **A Playbook position is one holding streak; its trades, status and result are derived on
+  read, never stored.** Only the anchor (the streak's first opening trade id) and the owner's
+  annotations are. A regrouped-away anchor falls back to the pool's streak starting on the stored
+  `entryDate` (or the day after, for US); failing both the position says so rather than guessing.
+  `openEntryStreaks` reads off the same `holdingStreaks`, so "flat" has one definition.
+- **Chart images are private and online-only.** Bytes decide the type (`checkUpload`), never the
+  declared one, and image plus thumbnail cap at 3 MB decoded, so base64 stays under Vercel's 4.5 MB
+  body limit; `MAX_FILE_BYTES` would not. `/api/images/$id` is `private, no-store`, because the
+  browser's HTTP cache cannot be wiped on sign-out, and answers a missing image and someone else's
+  identically. Row deletes run first and `del()` follows in `waitUntil`, including for a position's
+  cascade, whose pathnames are read in the transaction: a leftover file costs a few hundred KB, a
+  row pointing at nothing is a broken image. Archiving keeps them. Only the route touches the store,
+  so a storage outage is a placeholder in a slot and never a failed render.
+- **A filed plan reads its own position, not its pool.** `holdingFacts` takes shares from the
+  position's streak once linked and its typed legs while awaiting import (`planShares`), for all
+  callers of `evaluateExitRule`. Otherwise a position opened from scratch reads
+  `POSITION_CLOSED` until its trades arrive, and the notifier pushes a spurious change when they do.
+- **Setup statistics count live positions only, and real and paper apart.** An archived position
+  counts nowhere and shows on no screen, as on `/playbook`. An archived setup leaves the Setups page
+  and takes no new positions, but its positions keep it, and its name is free for a new one: the
+  lists that choose a setup offer it as `Name (archived)` only where a position is still under it. A
+  real result is compared in yen, so a dollar gain the currency took back is not a win.
+- **A trade's note in a live real position is its leg's** (`sharedNotes`, `saveTradeNote`). It reads
+  as its fills' memos until the owner writes one, nothing is copied, and an emptied note is stored
+  as `''` so the memos do not come back. Archiving or deleting the position shows the memo again.
+  Writing a note never marks a trade edited — on Trades too, where the memo no longer goes through
+  `updateTrade`.
+- **A position's account size is in its own currency**, because the risk rating compares it with
+  prices. Settings holds yen; a US position's prefill converts at today's rate and locks when filed.
 - **A US close is shown in dollars as Rakuten shows it**: the sale (約定代金) less
   the cost of those shares *including* buy commission, sell commission not taken
   off (`lib/pnl/usdResult.ts`) — all nine September 2026 US closes match to the
@@ -244,6 +298,10 @@ the exit-rules feed rather than failing), `SENTRY_DSN` / `VITE_SENTRY_DSN` (unse
 reporting; the `VITE_` half is inlined at build time, so changing it on Vercel needs a
 redeploy), `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` / `VITE_VAPID_PUBLIC_KEY`
 (unset disables exit-rule push notifications — generate with `npx web-push generate-vapid-keys`),
+`BLOB_STORE_ID` (set by connecting the private Blob store; authenticates by OIDC on Vercel, and
+nothing goes in `.env`) or `BLOB_READ_WRITE_TOKEN` (optional static token, to reach the real store
+from a local run — never `vercel env pull`, which replaces `.env`). With neither, images go to a
+gitignored `.images/` locally and are disabled on Vercel,
 and build-only `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_AUTH_TOKEN` for source maps.
 
 Price providers degrade rather than throw: Finnhub (US only) → JP scrape (Yahoo, then

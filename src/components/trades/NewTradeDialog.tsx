@@ -10,6 +10,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { FormField } from './FormField'
 import styles from './NewTradeDialog.module.scss'
+import { PendingButton } from '~/components/ui/Spinner'
 import { useDialogHistory } from '~/components/ui/useDialogHistory'
 import { cx } from '~/lib/cx'
 import { todayLocal } from '~/lib/localDate'
@@ -315,16 +316,15 @@ export function NewTradeDialog({
 
           <div className={styles.footer}>
             <Dialog.Close className={styles.button}>Cancel</Dialog.Close>
-            <button
-              type="button"
+            <PendingButton
               className={cx(styles.button, styles.primary)}
-              disabled={create.isPending}
+              pending={create.isPending}
               onClick={() => {
                 create.mutate()
               }}
             >
               {create.isPending ? 'Saving…' : 'Add trade'}
-            </button>
+            </PendingButton>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

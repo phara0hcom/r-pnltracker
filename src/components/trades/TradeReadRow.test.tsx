@@ -40,6 +40,8 @@ const soxlSell: TradeRow = {
   origin: 'IMPORT',
   isEdited: false,
   memo: null,
+  journalId: null,
+  executedAt: null,
 }
 
 function renderRow(row: TradeRow) {
@@ -52,7 +54,7 @@ function renderRow(row: TradeRow) {
           onReveal={() => undefined}
           onEdit={() => undefined}
           onDelete={() => undefined}
-          deleting={false}
+          deletingId={undefined}
         />
       </tbody>
     </table>,
@@ -86,5 +88,39 @@ describe('realized cell', () => {
       netUsd: null,
     })
     expect(screen.getByText('¥12,500').hasAttribute('title')).toBe(false)
+  })
+})
+
+describe('trade date cell', () => {
+  function renderDate(row: TradeRow) {
+    render(
+      <table>
+        <tbody>
+          <TradeReadRow
+            row={row}
+            visible={new Set(['tradeDate'])}
+            onReveal={() => undefined}
+            onEdit={() => undefined}
+            onDelete={() => undefined}
+            deletingId={undefined}
+          />
+        </tbody>
+      </table>,
+    )
+  }
+
+  it('shows an entered time in JST under the date', () => {
+    renderDate({ ...soxlSell, executedAt: '2026-09-24T01:30:00.000Z' })
+    expect(screen.getByText('10:30').getAttribute('title')).toBe('9/24 10:30 JST · 9/23 21:30 ET')
+  })
+
+  it('spells out the day when the JST time falls after the 約定日', () => {
+    renderDate({ ...soxlSell, executedAt: '2026-09-24T15:30:00.000Z' })
+    expect(screen.getByText('9/25 00:30')).toBeTruthy()
+  })
+
+  it('shows only the date when no time was entered', () => {
+    renderDate(soxlSell)
+    expect(screen.getByRole('cell').textContent).toBe('2026-09-24')
   })
 })

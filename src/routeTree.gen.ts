@@ -23,8 +23,13 @@ import { Route as AuthedSettingsRouteImport } from './routes/_authed/settings'
 import { Route as AuthedStatsRouteImport } from './routes/_authed/stats'
 import { Route as AuthedTaxRouteImport } from './routes/_authed/tax'
 import { Route as AuthedTradesRouteImport } from './routes/_authed/trades'
+import { Route as AuthedPlaybookIndexRouteImport } from './routes/_authed/playbook.index'
+import { Route as AuthedPlaybookJournalIdRouteImport } from './routes/_authed/playbook.$journalId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiImagesIdRouteImport } from './routes/api/images/$id'
 import { Route as ApiTvSecretRouteImport } from './routes/api/tv/$secret'
+import { Route as AuthedPlaybookSetupsIndexRouteImport } from './routes/_authed/playbook.setups.index'
+import { Route as AuthedPlaybookSetupsSetupIdRouteImport } from './routes/_authed/playbook.setups.$setupId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -95,9 +100,24 @@ const AuthedTradesRoute = AuthedTradesRouteImport.update({
   path: '/trades',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedPlaybookIndexRoute = AuthedPlaybookIndexRouteImport.update({
+  id: '/playbook/',
+  path: '/playbook/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedPlaybookJournalIdRoute = AuthedPlaybookJournalIdRouteImport.update({
+  id: '/playbook/$journalId',
+  path: '/playbook/$journalId',
+  getParentRoute: () => AuthedRoute,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiImagesIdRoute = ApiImagesIdRouteImport.update({
+  id: '/api/images/$id',
+  path: '/api/images/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiTvSecretRoute = ApiTvSecretRouteImport.update({
@@ -105,6 +125,18 @@ const ApiTvSecretRoute = ApiTvSecretRouteImport.update({
   path: '/api/tv/$secret',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthedPlaybookSetupsIndexRoute =
+  AuthedPlaybookSetupsIndexRouteImport.update({
+    id: '/playbook/setups/',
+    path: '/playbook/setups/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedPlaybookSetupsSetupIdRoute =
+  AuthedPlaybookSetupsSetupIdRouteImport.update({
+    id: '/playbook/setups/$setupId',
+    path: '/playbook/setups/$setupId',
+    getParentRoute: () => AuthedRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -120,8 +152,13 @@ export interface FileRoutesByFullPath {
   '/stats': typeof AuthedStatsRoute
   '/tax': typeof AuthedTaxRoute
   '/trades': typeof AuthedTradesRoute
+  '/playbook/$journalId': typeof AuthedPlaybookJournalIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/images/$id': typeof ApiImagesIdRoute
   '/api/tv/$secret': typeof ApiTvSecretRoute
+  '/playbook/': typeof AuthedPlaybookIndexRoute
+  '/playbook/setups/$setupId': typeof AuthedPlaybookSetupsSetupIdRoute
+  '/playbook/setups/': typeof AuthedPlaybookSetupsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -137,8 +174,13 @@ export interface FileRoutesByTo {
   '/stats': typeof AuthedStatsRoute
   '/tax': typeof AuthedTaxRoute
   '/trades': typeof AuthedTradesRoute
+  '/playbook/$journalId': typeof AuthedPlaybookJournalIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/images/$id': typeof ApiImagesIdRoute
   '/api/tv/$secret': typeof ApiTvSecretRoute
+  '/playbook': typeof AuthedPlaybookIndexRoute
+  '/playbook/setups/$setupId': typeof AuthedPlaybookSetupsSetupIdRoute
+  '/playbook/setups': typeof AuthedPlaybookSetupsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -156,8 +198,13 @@ export interface FileRoutesById {
   '/_authed/stats': typeof AuthedStatsRoute
   '/_authed/tax': typeof AuthedTaxRoute
   '/_authed/trades': typeof AuthedTradesRoute
+  '/_authed/playbook/$journalId': typeof AuthedPlaybookJournalIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/images/$id': typeof ApiImagesIdRoute
   '/api/tv/$secret': typeof ApiTvSecretRoute
+  '/_authed/playbook/': typeof AuthedPlaybookIndexRoute
+  '/_authed/playbook/setups/$setupId': typeof AuthedPlaybookSetupsSetupIdRoute
+  '/_authed/playbook/setups/': typeof AuthedPlaybookSetupsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -175,8 +222,13 @@ export interface FileRouteTypes {
     | '/stats'
     | '/tax'
     | '/trades'
+    | '/playbook/$journalId'
     | '/api/auth/$'
+    | '/api/images/$id'
     | '/api/tv/$secret'
+    | '/playbook/'
+    | '/playbook/setups/$setupId'
+    | '/playbook/setups/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -192,8 +244,13 @@ export interface FileRouteTypes {
     | '/stats'
     | '/tax'
     | '/trades'
+    | '/playbook/$journalId'
     | '/api/auth/$'
+    | '/api/images/$id'
     | '/api/tv/$secret'
+    | '/playbook'
+    | '/playbook/setups/$setupId'
+    | '/playbook/setups'
   id:
     | '__root__'
     | '/'
@@ -210,8 +267,13 @@ export interface FileRouteTypes {
     | '/_authed/stats'
     | '/_authed/tax'
     | '/_authed/trades'
+    | '/_authed/playbook/$journalId'
     | '/api/auth/$'
+    | '/api/images/$id'
     | '/api/tv/$secret'
+    | '/_authed/playbook/'
+    | '/_authed/playbook/setups/$setupId'
+    | '/_authed/playbook/setups/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -219,6 +281,7 @@ export interface RootRouteChildren {
   AuthedRoute: typeof AuthedRouteWithChildren
   SigninRoute: typeof SigninRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiImagesIdRoute: typeof ApiImagesIdRoute
   ApiTvSecretRoute: typeof ApiTvSecretRoute
 }
 
@@ -322,11 +385,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedTradesRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/playbook/': {
+      id: '/_authed/playbook/'
+      path: '/playbook'
+      fullPath: '/playbook/'
+      preLoaderRoute: typeof AuthedPlaybookIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/playbook/$journalId': {
+      id: '/_authed/playbook/$journalId'
+      path: '/playbook/$journalId'
+      fullPath: '/playbook/$journalId'
+      preLoaderRoute: typeof AuthedPlaybookJournalIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/images/$id': {
+      id: '/api/images/$id'
+      path: '/api/images/$id'
+      fullPath: '/api/images/$id'
+      preLoaderRoute: typeof ApiImagesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/tv/$secret': {
@@ -335,6 +419,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/tv/$secret'
       preLoaderRoute: typeof ApiTvSecretRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_authed/playbook/setups/': {
+      id: '/_authed/playbook/setups/'
+      path: '/playbook/setups'
+      fullPath: '/playbook/setups/'
+      preLoaderRoute: typeof AuthedPlaybookSetupsIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/playbook/setups/$setupId': {
+      id: '/_authed/playbook/setups/$setupId'
+      path: '/playbook/setups/$setupId'
+      fullPath: '/playbook/setups/$setupId'
+      preLoaderRoute: typeof AuthedPlaybookSetupsSetupIdRouteImport
+      parentRoute: typeof AuthedRoute
     }
   }
 }
@@ -351,6 +449,10 @@ interface AuthedRouteChildren {
   AuthedStatsRoute: typeof AuthedStatsRoute
   AuthedTaxRoute: typeof AuthedTaxRoute
   AuthedTradesRoute: typeof AuthedTradesRoute
+  AuthedPlaybookJournalIdRoute: typeof AuthedPlaybookJournalIdRoute
+  AuthedPlaybookIndexRoute: typeof AuthedPlaybookIndexRoute
+  AuthedPlaybookSetupsSetupIdRoute: typeof AuthedPlaybookSetupsSetupIdRoute
+  AuthedPlaybookSetupsIndexRoute: typeof AuthedPlaybookSetupsIndexRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
@@ -365,6 +467,10 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedStatsRoute: AuthedStatsRoute,
   AuthedTaxRoute: AuthedTaxRoute,
   AuthedTradesRoute: AuthedTradesRoute,
+  AuthedPlaybookJournalIdRoute: AuthedPlaybookJournalIdRoute,
+  AuthedPlaybookIndexRoute: AuthedPlaybookIndexRoute,
+  AuthedPlaybookSetupsSetupIdRoute: AuthedPlaybookSetupsSetupIdRoute,
+  AuthedPlaybookSetupsIndexRoute: AuthedPlaybookSetupsIndexRoute,
 }
 
 const AuthedRouteWithChildren =
@@ -375,6 +481,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthedRoute: AuthedRouteWithChildren,
   SigninRoute: SigninRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiImagesIdRoute: ApiImagesIdRoute,
   ApiTvSecretRoute: ApiTvSecretRoute,
 }
 export const routeTree = rootRouteImport

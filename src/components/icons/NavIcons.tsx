@@ -53,6 +53,22 @@ const Positions = ({ className }: IconProps) => (
   </svg>
 )
 
+/** An open book: the journal of what was traded and why. */
+const Playbook = ({ className }: IconProps) => (
+  <svg {...BASE} className={className}>
+    <path d="M8 4.2C6.7 3.2 4.8 2.8 2.5 3v9.6c2.3-.2 4.2.2 5.5 1.2 1.3-1 3.2-1.4 5.5-1.2V3C11.2 2.8 9.3 3.2 8 4.2Z" />
+    <path d="M8 4.2v9.6" />
+  </svg>
+)
+
+/** A checklist: a setup is the criteria a trade has to meet. */
+const Setups = ({ className }: IconProps) => (
+  <svg {...BASE} className={className}>
+    <path d="M2.5 4.2 3.7 5.4 5.8 3.2M2.5 10.2l1.2 1.2 2.1-2.2" />
+    <path d="M8 4.3h5.5M8 10.3h5.5" />
+  </svg>
+)
+
 /**
  * A coin taking income in.
  *
@@ -103,19 +119,6 @@ const Import = ({ className }: IconProps) => (
   </svg>
 )
 
-/**
- * A price line with a stop level beneath it. The horizontal rule is the point —
- * a bare trend line would read as Stats, and the whole screen is about the
- * level the line must not cross.
- */
-const Exits = ({ className }: IconProps) => (
-  <svg {...BASE} className={className}>
-    <path d="M1.8 10.2 5 6.6l2.4 2.2L11 3.8" />
-    <path d="M9.6 3.8H11v1.4" />
-    <path d="M1.8 13.2h12.4" strokeDasharray="2 1.8" />
-  </svg>
-)
-
 const Settings = ({ className }: IconProps) => (
   <svg {...BASE} className={className}>
     <circle cx="8" cy="8" r="3.1" />
@@ -128,7 +131,8 @@ export const NAV_ICONS = {
   '/dashboard': Dashboard,
   '/trades': Trades,
   '/positions': Positions,
-  '/exits': Exits,
+  '/playbook': Playbook,
+  '/playbook/setups': Setups,
   '/dividends': Dividends,
   '/calendar': Calendar,
   '/stats': Stats,

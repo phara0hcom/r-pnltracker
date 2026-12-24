@@ -70,7 +70,7 @@ export function roundDownToLot(shares: Decimal, lotSize: number): Decimal {
  * the two would put it exactly where routine volatility reaches.
  */
 export function initialStopFor(
-  position: ExitRulePosition,
+  position: Pick<ExitRulePosition, 'entryPrice' | 'entryAtr' | 'entryStopAtrMultiple' | 'supportLevel'>,
 ): { stop: Decimal; fromSupportOnly: boolean } {
   if (position.entryAtr === null) {
     // No entry-date payload — usually an alert created after the position was
@@ -84,6 +84,20 @@ export function initialStopFor(
     position.entryAtr.mul(position.entryStopAtrMultiple),
   )
   return { stop: Decimal.min(position.supportLevel, volatilityStop), fromSupportOnly: false }
+}
+
+/**
+ * Target 1, fixed at entry: the manual override when there is one, otherwise
+ * entry + the plan's own target multiple × R. Shared with static plans, which
+ * have a stop but no feed.
+ */
+export function target1For(
+  position: Pick<ExitRulePosition, 'entryPrice' | 'entryTargetMultiple' | 'target1Override'>,
+  riskPerShare: Decimal,
+): Decimal {
+  if (position.target1Override !== null) return position.target1Override
+  // Locked multiple, so changing the global setting reprices new plans only.
+  return position.entryPrice.add(riskPerShare.mul(position.entryTargetMultiple))
 }
 
 /** Which SMA a trailing method reads, or null for the ATR chandelier. */
@@ -212,8 +226,7 @@ export function assess(
 
   const { stop: initialStop, fromSupportOnly } = initialStopFor(position)
   const riskPerShare = position.entryPrice.sub(initialStop)
-  // Locked multiples, so changing the global setting reprices new plans only.
-  const target1 = position.entryPrice.add(riskPerShare.mul(position.entryTargetMultiple))
+  const target1 = target1For(position, riskPerShare)
   const partialExitShares = roundDownToLot(
     position.totalShares.mul(settings.partialExitFraction),
     position.lotSize,

@@ -78,6 +78,13 @@
   opacity: 0.75;
 }
 
+/* Holds the sign-out spinner in the icon's box, so the label does not shift. */
+.navIconBusy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .footer {
   padding-top: var(--space-4);
   margin-top: var(--space-4);

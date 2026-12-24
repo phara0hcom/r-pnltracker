@@ -2,13 +2,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import styles from './settings.module.scss'
+import { ExitSettingsForm } from '~/components/exits/ExitSettingsForm'
+import { EXIT_SETTINGS_ANCHOR } from '~/components/exits/settingsAnchor'
+import { WebhookWarning } from '~/components/exits/WebhookWarning'
 import { ASSET_LABEL } from '~/components/format'
 import { InstrumentLink } from '~/components/InstrumentLink'
 import { PushNotificationSettings } from '~/components/notifications/PushNotificationSettings'
 import { Empty, PageHeader, Section, Table } from '~/components/screen'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
+import { PendingButton } from '~/components/ui/Spinner'
 import { cx } from '~/lib/cx'
 import type { ProviderState } from '~/lib/prices/providers'
+import { getFrameworkSettings } from '~/server/exit'
 import {
   checkProviders,
   listPrices,
@@ -19,6 +24,7 @@ import {
 
 export const Route = createFileRoute('/_authed/settings')({
   component: Settings,
+  loader: () => getFrameworkSettings(),
 })
 
 const STATE_LABEL: Record<ProviderState, string> = {
@@ -48,7 +54,13 @@ function priceText(entry: PriceEntry, price: string): string {
 }
 
 function Settings() {
+  const initial = Route.useLoaderData()
   const queryClient = useQueryClient()
+  const { data: framework } = useQuery({
+    queryKey: ['exit-settings'],
+    queryFn: () => getFrameworkSettings(),
+    initialData: initial,
+  })
   const [drafts, setDrafts] = useState<Record<string, string>>({})
 
   const { data: prices = [], isPending } = useQuery({
@@ -68,12 +80,16 @@ function Settings() {
   })
 
   const save = useMutation({
-    mutationFn: (override: { symbol: string; price: string | null }) =>
-      setManualPrice({ data: override }),
+    // `via` only says which button to spin: Save with an empty box clears too.
+    mutationFn: ({ symbol, price }: { symbol: string; price: string | null; via?: 'clear' }) =>
+      setManualPrice({ data: { symbol, price } }),
     onSuccess: () => {
       void queryClient.invalidateQueries()
     },
   })
+
+  /** The symbol whose price is being written; every row's buttons wait for it. */
+  const saving = save.isPending ? save.variables.symbol : undefined
 
   const unpriced = prices.filter((entry) => entry.price == null && entry.manualOverride == null)
 
@@ -83,16 +99,15 @@ function Settings() {
         title="Settings"
         meta="Prices are fetched on visit, never on a schedule — the Finnhub free tier is quota-limited."
       >
-        <button
-          type="button"
+        <PendingButton
           className={styles.primary}
-          disabled={refresh.isPending}
+          pending={refresh.isPending}
           onClick={() => {
             refresh.mutate()
           }}
         >
           {refresh.isPending ? 'Refreshing…' : 'Refresh prices'}
-        </button>
+        </PendingButton>
       </PageHeader>
 
       {refresh.data ? (
@@ -166,7 +181,7 @@ function Settings() {
                               setDrafts((previous) => ({ ...previous, [entry.symbol]: event.target.value }))
                             }}
                             onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
+                              if (event.key === 'Enter' && saving === undefined) {
                                 save.mutate({ symbol: entry.symbol, price: draft || null })
                               }
                             }}
@@ -183,21 +198,24 @@ function Settings() {
                             </span>
                           ) : null}
                         </span>
-                        <button
-                          type="button"
+                        <PendingButton
                           className={styles.small}
+                          pending={saving === entry.symbol && save.variables?.via !== 'clear'}
+                          disabled={saving !== undefined}
                           onClick={() => {
                             save.mutate({ symbol: entry.symbol, price: draft || null })
                           }}
                         >
                           Save
-                        </button>
+                        </PendingButton>
                         {entry.manualOverride ? (
                           <ConfirmButton
                             confirmLabel="Clear?"
+                            pending={saving === entry.symbol && save.variables?.via === 'clear'}
+                            disabled={saving !== undefined}
                             onConfirm={() => {
                               setDrafts((previous) => ({ ...previous, [entry.symbol]: '' }))
-                              save.mutate({ symbol: entry.symbol, price: null })
+                              save.mutate({ symbol: entry.symbol, price: null, via: 'clear' })
                             }}
                           >
                             Clear
@@ -232,16 +250,15 @@ function Settings() {
         description="Check tests each source live. Nothing here is cached — it reflects the state right now."
       >
         <div className={styles.checkBar}>
-          <button
-            type="button"
+          <PendingButton
             className={styles.small}
-            disabled={check.isPending}
+            pending={check.isPending}
             onClick={() => {
               check.mutate()
             }}
           >
             {check.isPending ? 'Checking…' : 'Check connections'}
-          </button>
+          </PendingButton>
           {check.isError ? (
             <span className={styles.tagMissing}>Check failed to run.</span>
           ) : null}
@@ -279,6 +296,22 @@ function Settings() {
             </dd>
           </dl>
         </div>
+      </Section>
+
+      <Section
+        id={EXIT_SETTINGS_ANCHOR}
+        title="Exit framework"
+        description="The stop and Target 1 multiples are frozen into each plan when it is created, so changing them affects new plans only. Trail width, time stop and staleness are path-dependent and apply everywhere on the next read."
+      >
+        {framework.webhookConfigured ? null : <WebhookWarning />}
+        <ExitSettingsForm
+          settings={framework.settings}
+          // Everything, not a named list: a plan's levels and the Open position
+          // prefill on every Playbook screen are read through these.
+          onSaved={() => {
+            void queryClient.invalidateQueries()
+          }}
+        />
       </Section>
 
       <Section

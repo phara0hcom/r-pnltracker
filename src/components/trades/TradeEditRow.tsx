@@ -9,8 +9,16 @@
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { ACCOUNT_LABEL } from './accountLabel'
+import { ExecutionTimeInput } from './ExecutionTimeInput'
 import styles from './TradesTable.module.scss'
+import { PendingButton } from '~/components/ui/Spinner'
 import { cx } from '~/lib/cx'
+import {
+  timedMarket,
+  timeEdit,
+  toTimeInput,
+  type TimeInput,
+} from '~/lib/import/executionTime'
 import { saveTrade, type TradeRow } from '~/server/trades'
 
 /** The editable form fields. Strings throughout — never `number`, to keep precision. */
@@ -49,6 +57,11 @@ export function TradeEditRow({
     fxRate: row.fxRate,
     memo: row.memo ?? '',
   })
+  const [initial] = useState<Draft>(draft)
+  const market = timedMarket(row.assetClass)
+  const [time, setTime] = useState<TimeInput>(() =>
+    toTimeInput(row.tradeDate, row.executedAt ? new Date(row.executedAt) : null),
+  )
   const [errors, setErrors] = useState<Record<string, string>>({})
   const firstField = useRef<HTMLInputElement>(null)
 
@@ -59,11 +72,19 @@ export function TradeEditRow({
   }, [])
 
   const save = useMutation({
-    mutationFn: () =>
-      saveTrade({
+    mutationFn: () => {
+      // The memo is left out: a note is not a correction of Rakuten's figures, and
+      // on a Playbook trade it is the leg's note, not this row's.
+      const changed = (Object.keys(draft) as (keyof Draft)[]).some(
+        (key) => key !== 'memo' && draft[key] !== initial[key],
+      )
+      return saveTrade({
         data: {
           id: row.id,
-          patch: {
+          // Read against the date being saved, so moving the date keeps the time.
+          executedAt: market ? timeEdit(row, draft.tradeDate, time) : undefined,
+          note: draft.memo !== initial.memo ? draft.memo.trim() || null : undefined,
+          patch: changed ? {
             symbol: draft.symbol,
             name: row.name,
             assetClass: row.assetClass,
@@ -76,10 +97,10 @@ export function TradeEditRow({
             fee: draft.fee || undefined,
             feeTax: draft.feeTax || undefined,
             fxRate: row.currency === 'USD' ? draft.fxRate : undefined,
-            memo: draft.memo || undefined,
-          },
+          } : undefined,
         },
-      }),
+      })
+    },
     onSuccess: (result) => {
       if (result.ok) {
         setErrors({})
@@ -224,16 +245,15 @@ export function TradeEditRow({
         {visible.has('actions') && (
           <td className={styles.actions}>
             <div className={styles.actions}>
-              <button
-                type="button"
+              <PendingButton
                 className={cx(styles.action, styles.primary)}
                 onClick={() => {
                   save.mutate()
                 }}
-                disabled={save.isPending}
+                pending={save.isPending}
               >
                 {save.isPending ? 'Saving…' : 'Save'}
-              </button>
+              </PendingButton>
               <button type="button" className={styles.action} onClick={onCancel}>
                 Cancel
               </button>
@@ -246,7 +266,7 @@ export function TradeEditRow({
         <td colSpan={visible.size}>
           <div className={styles.auxRow}>
             <label className={styles.memoField}>
-              <span className={styles.memoLabel}>Memo</span>
+              <span className={styles.memoLabel}>{row.journalId ? 'Note (shared with its Playbook leg)' : 'Memo'}</span>
               <input
                 type="text"
                 className={styles.memoInput}
@@ -255,6 +275,19 @@ export function TradeEditRow({
                 placeholder="Rationale, thesis, mistake…"
               />
             </label>
+
+            {market ? (
+              <span className={styles.memoField}>
+                <span className={styles.memoLabel}>Time</span>
+                <ExecutionTimeInput
+                  tradeDate={draft.tradeDate}
+                  market={market}
+                  value={time}
+                  label={`${row.side} ${row.symbol}`}
+                  onChange={setTime}
+                />
+              </span>
+            ) : null}
 
             {row.assetClass === 'FUND' ? (
               <span className={styles.note}>

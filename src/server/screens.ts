@@ -13,6 +13,7 @@ import { authed } from './middleware'
 import { db } from '~/db'
 import { fromDividendRow, instrumentId } from '~/db/mappers'
 import { listNotes } from '~/db/notes.service'
+import { sharedNotesFor } from '~/db/playbook.service'
 import { usdJpyRate } from '~/db/prices.service'
 import {
   dividends as dividendsTable,
@@ -31,6 +32,7 @@ import {
   type NormalizedTrade,
   type TradeSide,
 } from '~/lib/domain/types'
+import { orderContradictsTimes } from '~/lib/import/executionTime'
 import { todayLocal } from '~/lib/localDate'
 import { positionsInput } from '~/lib/marketScope'
 import { monthWeeks } from '~/lib/monthGrid'
@@ -797,10 +799,15 @@ export interface CalendarTrade {
   avgCost: string | null
   /** Days from the quantity-weighted mean acquisition date to this sale. */
   holdingDays: number | null
+  /** Its leg's note when it belongs to a Playbook position, else its own memo. */
   memo: string | null
+  /** The Playbook position it belongs to, if any. */
+  journalId: string | null
   motivation: number | null
   /** Its place in the day's hand-set order, or null while the day has none. */
   daySequence: number | null
+  /** ISO instant the owner entered, or null — see `lib/import/executionTime.ts`. */
+  executedAt: string | null
 }
 
 export interface CalendarDay {
@@ -822,6 +829,8 @@ export interface CalendarDay {
   receivedJpy: string
   /** True when every trade shown is in an order set by hand, and listed in it. */
   ordered: boolean
+  /** A hand-set order puts a later execution time before an earlier one. */
+  orderContradictsTimes: boolean
   trades: CalendarTrade[]
   note: {
     title: string
@@ -866,6 +875,7 @@ export const getCalendar = createServerFn({ method: 'GET' })
     const last = `${String(year)}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
 
     const { engine, records } = await engineFor(context.userId, data.account)
+    const shared = await sharedNotesFor(context.userId, records)
 
     // Each close carries the trade that made it, so a row finds its own close
     // even when another sell that day shares its symbol, account and size.
@@ -926,9 +936,11 @@ export const getCalendar = createServerFn({ method: 'GET' })
         returnPct: isClose ? (realized?.pct ?? null) : null,
         avgCost: isClose ? (realized?.avgCost ?? null) : null,
         holdingDays: isClose ? (realized?.holdingDays ?? null) : null,
-        memo: record.memo,
+        memo: shared.has(record.id) ? shared.get(record.id)!.note || null : record.memo,
+        journalId: shared.get(record.id)?.journalId ?? null,
         motivation: record.motivation,
         daySequence: trade.daySequence ?? null,
+        executedAt: record.executedAt?.toISOString() ?? null,
       })
       byDate.set(trade.tradeDate, dayTrades)
     }
@@ -986,6 +998,13 @@ export const getCalendar = createServerFn({ method: 'GET' })
         paidJpy: cashOf(dayTrades, true),
         receivedJpy: cashOf(dayTrades, false),
         ordered: dayTrades.length > 0 && dayTrades.every((trade) => placed(trade, date)),
+        // Only pools the owner ordered are compared: elsewhere the list is the
+        // engine's grouping, which says nothing about time.
+        orderContradictsTimes: orderContradictsTimes(
+          dayTrades.filter((trade) => placed(trade, date)),
+          (trade) => poolKey(trade.symbol, trade.accountType as AccountType),
+          (trade) => (trade.executedAt ? new Date(trade.executedAt) : null),
+        ),
         trades: dayTrades,
         note: note
           ? {
