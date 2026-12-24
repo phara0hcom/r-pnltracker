@@ -141,15 +141,13 @@ openssl rand -base64 32
 
 </details>
 
-## 5. 📄 Optional — US dividend data
+## 5. 📄 US dividend data — not importable yet
 
-Your monthly statements contain **JP dividends and fund distributions (6 payouts, ¥60,119)**, but **no US dividends** — despite you holding KO, AAPL, KMB, DVN, BKR, RIO, XLE.
-
-Rakuten reports those separately. To include them:
+The monthly 取引残高報告書 carries Japanese dividends, fund distributions and any payout in its dollar ledger, such as a dollar MMF's. US **share** dividends are reported separately:
 
 > 楽天証券 → マイメニュー → 電子交付書面 → **外国株式配当金計算書**
 
-Export and drop into `csv/statements/`. Without it, US dividend income is missing from totals. Everything else works fine.
+The app has no parser for that document, so do not upload it. Until it does, US share dividends are missing from the totals. Everything else works.
 
 ---
 
