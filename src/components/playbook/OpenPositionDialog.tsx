@@ -282,7 +282,8 @@ export function OpenPositionDialog({
     setEntry({ date: candidate.entryDate, price: candidate.entryPrice, shares: candidate.shares })
     const prefill = candidate.prefill
     setPlan({
-      ...plan,
+      // From blank, or the last one looked at would leave its targets behind.
+      ...blankPlan(options.data),
       supportLevel: prefill?.supportLevel ?? '',
       stopMultiple: prefill?.stopMultiple ?? defaults?.stopMultiple ?? '',
       targetMultiple: prefill?.targetMultiple ?? defaults?.targetMultiple ?? '',
@@ -295,6 +296,8 @@ export function OpenPositionDialog({
   const changeSource = (next: Source) => {
     setSource(next)
     setAnchor(null)
+    setPlan(blankPlan(options.data))
+    setEquity(null)
     setEntry({ date: next === 'SCRATCH' ? (today ?? '') : '', price: '', shares: '' })
   }
 
@@ -531,6 +534,8 @@ export function OpenPositionDialog({
                             value={scratch.market}
                             onChange={(event) => {
                               setScratch({ ...scratch, market: event.target.value as 'JP' | 'US', time: EMPTY_TIME })
+                              // Typed in the other currency.
+                              setEquity(null)
                             }}
                           >
                             <option value="JP">JP</option>
@@ -729,7 +734,8 @@ export function OpenPositionDialog({
                       symbol={symbol}
                       entryDate={entry.date}
                       entryPrice={entry.price}
-                      shares={entry.shares}
+                      // A past trade is rated as it was first sized, top-ups aside.
+                      shares={source === 'PAST' && picked ? picked.firstLegShares : entry.shares}
                       form={plan}
                       accountEquity={accountEquity.trim() === '' ? null : accountEquity.trim()}
                       currency={currency}

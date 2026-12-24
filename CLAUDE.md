@@ -176,7 +176,7 @@ derivation and sources.
 - **A Playbook position is one holding streak; its trades, status and result are derived on
   read, never stored.** Only the anchor (the streak's first opening trade id) and the owner's
   annotations are. A regrouped-away anchor falls back to the pool's streak starting on the stored
-  `entryDate` (or the day after, for US); failing both the position says so rather than guessing.
+  `entryDate` (or where Rakuten re-dates it, for US — `isRestatement`); failing both the position says so rather than guessing.
   `openEntryStreaks` reads off the same `holdingStreaks`, so "flat" has one definition.
 - **Chart images are private and online-only.** Bytes decide the type (`checkUpload`), never the
   declared one, and image plus thumbnail cap at 3 MB decoded, so base64 stays under Vercel's 4.5 MB

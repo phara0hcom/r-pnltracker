@@ -68,8 +68,8 @@ import type {
   ParseResult,
   TradeSide,
 } from '../domain/types'
-import { isTradingDay, tradingDaysBetween } from '../exit/calendar'
 import { decodeShiftJis } from './decode'
+import { isRestatement } from './restatedDate'
 import { detectFormat } from './tradeHistory'
 
 /**
@@ -204,20 +204,9 @@ function executionKey(row: {
   )
 }
 
-const epochDays = (iso: string): number => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000)
-
-/**
- * Whether two trade dates are one US fill before and after its restatement.
- *
- * Either the next calendar day — an export can still date a Friday fill by its
- * JST Saturday — or the next day Tokyo is open, however far that is. Never the
- * same date: that is a further execution of a split order.
- */
-function isRestatedDate(one: string, other: string): boolean {
-  const [from, to] = one < other ? [one, other] : [other, one]
-  if (epochDays(to) - epochDays(from) === 1) return true
-  return isTradingDay(to, 'JP') && tradingDaysBetween(from, to, 'JP') === 1
-}
+/** One fill under two dates, whichever export came first. */
+const isRestatedDate = (one: string, other: string): boolean =>
+  isRestatement(one, other) || isRestatement(other, one)
 
 /** One day's fills of one instrument on one side — what an export lists whole. */
 const dayKey = (row: { tradeDate: string; symbol: string; accountType: AccountType; side: TradeSide }) =>
