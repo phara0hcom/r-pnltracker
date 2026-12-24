@@ -16,6 +16,7 @@ import { SetupDialog } from '~/components/playbook/SetupDialog'
 import { KIND_LABEL, KindTag, SetupFigures } from '~/components/playbook/SetupFigures'
 import styles from '~/components/playbook/Setups.module.scss'
 import { Empty, PageHeader, Section, SegmentedTabs } from '~/components/screen'
+import { keepScope } from '~/lib/accountScope'
 import type { RankBy } from '~/lib/playbook/stats'
 import type { JournalKind } from '~/lib/playbook/types'
 import { setupPageSearchSchema, type PlaybookSortKey } from '~/lib/playbookSearch'
@@ -62,7 +63,7 @@ function Setup() {
   if (!data) {
     return (
       <>
-        <Link to="/playbook/setups" className={styles.back}>
+        <Link to="/playbook/setups" search={keepScope} className={styles.back}>
           ← Setups
         </Link>
         <Empty>That setup no longer exists.</Empty>
@@ -75,7 +76,7 @@ function Setup() {
 
   return (
     <>
-      <Link to="/playbook/setups" className={styles.back}>
+      <Link to="/playbook/setups" search={keepScope} className={styles.back}>
         ← Setups
       </Link>
       <PageHeader title={setup.name} actionsBeside>

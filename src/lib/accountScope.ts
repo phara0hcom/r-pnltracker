@@ -25,6 +25,14 @@ export const accountScopeSchema = z.object({
   scope: z.enum(['ALL', 'NISA', 'SPECIFIC']).catch('ALL').optional(),
 })
 
+/**
+ * A link's `search` that carries the switch and nothing else.
+ *
+ * The sidebar copies `scope` from the current URL, so one link that leaves it
+ * out resets the switch on every screen after it.
+ */
+export const keepScope = (prev: { scope?: AccountFilter }): { scope?: AccountFilter } => ({ scope: prev.scope })
+
 /** Narrow an untrusted search value to the three buckets. */
 export function toAccountFilter(raw: unknown): AccountFilter {
   return ACCOUNT_FILTERS.includes(raw as AccountFilter) ? (raw as AccountFilter) : 'ALL'

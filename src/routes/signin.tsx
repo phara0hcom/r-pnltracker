@@ -28,6 +28,7 @@ export const Route = createFileRoute('/signin')({
 function SignIn() {
   const { redirect: redirectTo, error } = Route.useSearch()
   const [starting, setStarting] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   // Rendering at all means there is no session — signed out here or elsewhere,
   // expired, or refused — so nothing saved under the last one stays behind.
@@ -46,9 +47,10 @@ function SignIn() {
         </div>
         <p className={styles.subtitle}>Rakuten Securities portfolio &amp; trading journal</p>
 
-        {error ? (
+        {error !== undefined || failed ? (
           <p className={styles.error} role="alert">
-            {error === 'unauthorised'
+            {/* What Better Auth calls the allowlist refusing a new account. */}
+            {!failed && error === 'unable_to_create_user'
               ? 'That account is not authorised to sign in.'
               : 'Sign-in failed. Please try again.'}
           </p>
@@ -59,14 +61,23 @@ function SignIn() {
           pending={starting}
           onClick={() => {
             setStarting(true)
+            setFailed(false)
             // Success leaves for Google, so only a refusal needs the button back.
             signIn
-              .social({ provider: 'google', callbackURL: redirectTo ?? '/dashboard' })
+              .social({
+                provider: 'google',
+                callbackURL: redirectTo ?? '/dashboard',
+                // Its own error page only sends the visitor on to a blank sign-in.
+                errorCallbackURL: '/signin',
+              })
               .then((result) => {
-                if (result.error) setStarting(false)
+                if (!result.error) return
+                setStarting(false)
+                setFailed(true)
               })
               .catch(() => {
                 setStarting(false)
+                setFailed(true)
               })
           }}
         >

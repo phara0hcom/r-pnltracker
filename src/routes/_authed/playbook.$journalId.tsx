@@ -26,6 +26,7 @@ import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
 import { PendingButton } from '~/components/ui/Spinner'
 import { TagInput, withDraft } from '~/components/ui/TagInput'
+import { accountScopeSchema, keepScope } from '~/lib/accountScope'
 import { cx } from '~/lib/cx'
 import { formatJst, resolveExecutedAt, timedMarket, toTimeInput } from '~/lib/import/executionTime'
 import { tradingViewUrl } from '~/lib/tradingview'
@@ -44,6 +45,7 @@ import {
 } from '~/server/playbook'
 
 export const Route = createFileRoute('/_authed/playbook/$journalId')({
+  validateSearch: accountScopeSchema,
   component: Position,
   loader: ({ params }) => getPosition({ data: { id: params.journalId } }),
 })
@@ -469,7 +471,7 @@ function Position() {
   })
 
   const leave = () => {
-    void navigate({ to: '/playbook' })
+    void navigate({ to: '/playbook', search: keepScope })
   }
   const archive = usePlaybookAction((id: string): Promise<ActionResult> => archivePosition({ data: { id } }), leave)
   const remove = usePlaybookAction((id: string): Promise<ActionResult> => deletePosition({ data: { id } }), leave)
@@ -477,7 +479,7 @@ function Position() {
   if (!position) {
     return (
       <>
-        <Link to="/playbook" className={styles.back}>
+        <Link to="/playbook" search={keepScope} className={styles.back}>
           ← Playbook
         </Link>
         <Empty>That position no longer exists.</Empty>
@@ -497,7 +499,7 @@ function Position() {
 
   return (
     <>
-      <Link to="/playbook" className={styles.back}>
+      <Link to="/playbook" search={keepScope} className={styles.back}>
         ← Playbook
       </Link>
       <PageHeader title={`${position.symbol} ${position.name}`} meta={meta}>

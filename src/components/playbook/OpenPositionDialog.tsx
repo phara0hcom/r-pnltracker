@@ -35,6 +35,7 @@ import { FormField } from '~/components/trades/FormField'
 import { PendingButton } from '~/components/ui/Spinner'
 import { useDialogHistory } from '~/components/ui/useDialogHistory'
 import { useToday } from '~/components/ui/useToday'
+import { keepScope } from '~/lib/accountScope'
 import { cx } from '~/lib/cx'
 import type { AccountType } from '~/lib/domain/types'
 import { EMPTY_TIME, resolveExecutedAt, type TimeInput } from '~/lib/import/executionTime'
@@ -417,6 +418,7 @@ export function OpenPositionDialog({
                 <Link
                   to="/playbook/$journalId"
                   params={{ journalId: created.id }}
+                  search={keepScope}
                   className={styles.primary}
                   onClick={close}
                 >

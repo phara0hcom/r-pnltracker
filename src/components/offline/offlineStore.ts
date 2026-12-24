@@ -42,12 +42,36 @@ export const getOffline = (): OfflineState => state
 /** The server only ever renders live figures. */
 export const getServerOffline = (): OfflineState => LIVE
 
+/**
+ * Whether the router is between screens. A report outside that is a preload's —
+ * a link hovered or touched — or a refetch, and either may be what the next
+ * screen shows without asking again.
+ */
+let changingScreen = true
+let early: { savedAt: number; at: number }[] = []
+/** As long as the router uses a preload without loading again. */
+const PRELOAD_MS = 30_000
+
+/** A navigation started: the next screen is live but for what was already fetched for it. */
+export function screenChanging(): void {
+  changingScreen = true
+  const usable = early.filter((report) => Date.now() - report.at < PRELOAD_MS)
+  early = []
+  set({ ...state, savedAt: usable.length ? Math.min(...usable.map((report) => report.savedAt)) : null })
+}
+
+export function screenShown(): void {
+  changingScreen = false
+}
+
 /** Keeps the oldest: the banner has to cover the most out-of-date figure on screen. */
 export function noteSavedCopy(savedAt: number): void {
+  if (!changingScreen) early.push({ savedAt, at: Date.now() })
   set({ ...state, savedAt: state.savedAt === null ? savedAt : Math.min(state.savedAt, savedAt) })
 }
 
 export function resetSavedCopy(): void {
+  early = []
   set({ ...state, savedAt: null })
 }
 
@@ -66,6 +90,39 @@ export function noteActionFailed(reason: 'offline' | 'unreachable'): void {
  */
 export function reloadScreen(): void {
   window.location.reload()
+}
+
+const SIGNED_OUT = 'pnl:signed-out'
+
+/** Marks this tab, so a page the browser kept in memory is not shown again. */
+export function noteSignedOut(): void {
+  try {
+    sessionStorage.setItem(SIGNED_OUT, '1')
+  } catch {
+    // No storage: the page is `no-store`, which most browsers do not keep.
+  }
+}
+
+/**
+ * Reloads a page brought back by Back or Forward when it cannot be trusted.
+ *
+ * The browser restores it whole, figures and all, with nothing asked of the
+ * server — after a sign-out included. The sign-in page comes back with its
+ * button still spinning.
+ */
+export function guardRestoredPages(): void {
+  window.addEventListener('pageshow', (event) => {
+    const onSignIn = window.location.pathname === '/signin'
+    let signedOut = false
+    try {
+      signedOut = sessionStorage.getItem(SIGNED_OUT) !== null
+      // Any other page loaded afresh was let through by the server: signed in again.
+      if (!event.persisted && !onSignIn) sessionStorage.removeItem(SIGNED_OUT)
+    } catch {
+      // As above.
+    }
+    if (event.persisted && (signedOut || onSignIn)) reloadScreen()
+  })
 }
 
 /**

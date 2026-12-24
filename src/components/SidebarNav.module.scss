@@ -147,3 +147,9 @@
   font-size: var(--text-sm);
   border-radius: var(--radius-sm);
 }
+
+.signOutFailed {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-loss);
+}

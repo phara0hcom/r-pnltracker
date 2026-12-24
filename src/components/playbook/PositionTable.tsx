@@ -14,6 +14,7 @@ import { ExitLadder } from '~/components/exits/ExitLadder'
 import { ACCOUNT_LABEL, moneySigned, pctSigned, rSigned, tone, yenSigned } from '~/components/format'
 import { Empty, SortHeader, Table } from '~/components/screen'
 import { useIsMobile } from '~/components/ui/useIsMobile'
+import { keepScope } from '~/lib/accountScope'
 import { cx } from '~/lib/cx'
 import type { PositionStatus } from '~/lib/playbook/types'
 import type { KindFilter, PlaybookSortKey } from '~/lib/playbookSearch'
@@ -110,7 +111,7 @@ const shortDate = (date: string | null) => (date === null ? '—' : date.slice(5
 function Identity({ row }: { row: PositionRow }) {
   return (
     <>
-      <Link to="/playbook/$journalId" params={{ journalId: row.id }} className={styles.rowLink}>
+      <Link to="/playbook/$journalId" params={{ journalId: row.id }} search={keepScope} className={styles.rowLink}>
         {row.symbol} <span className={styles.name}>{row.name}</span>
       </Link>
       <span className={styles.sub}>

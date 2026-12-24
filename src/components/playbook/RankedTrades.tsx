@@ -12,6 +12,7 @@ import { ResultText, ScoreText } from './PositionTable'
 import styles from './Setups.module.scss'
 import { ACCOUNT_LABEL, rSigned, tone } from '~/components/format'
 import { Empty } from '~/components/screen'
+import { keepScope } from '~/lib/accountScope'
 import { cx } from '~/lib/cx'
 import { PHASE_LABEL } from '~/lib/playbook/images'
 import type { RankedTrade as Trade, SetupRanking } from '~/server/playbook'
@@ -26,7 +27,7 @@ function RankedTrade({ trade }: { trade: Trade }) {
   return (
     <li className={styles.trade}>
       <div className={styles.tradeHead}>
-        <Link to="/playbook/$journalId" params={{ journalId: row.id }} className={styles.tradeLink}>
+        <Link to="/playbook/$journalId" params={{ journalId: row.id }} search={keepScope} className={styles.tradeLink}>
           {row.symbol} <span className={styles.tradeName}>{row.name}</span>
         </Link>
         <span className={styles.tradeFigures}>

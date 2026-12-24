@@ -10,9 +10,11 @@ import { SetupDialog } from '~/components/playbook/SetupDialog'
 import { KindTag, SetupFigures } from '~/components/playbook/SetupFigures'
 import styles from '~/components/playbook/Setups.module.scss'
 import { Empty, PageHeader } from '~/components/screen'
+import { accountScopeSchema, keepScope } from '~/lib/accountScope'
 import { getSetups, type SetupCardView } from '~/server/playbook'
 
 export const Route = createFileRoute('/_authed/playbook/setups/')({
+  validateSearch: accountScopeSchema,
   component: Setups,
   loader: () => getSetups(),
 })
@@ -28,7 +30,7 @@ function Setups() {
 
   return (
     <>
-      <Link to="/playbook" className={styles.back}>
+      <Link to="/playbook" search={keepScope} className={styles.back}>
         ← Playbook
       </Link>
       <PageHeader title="Setups" meta="Closed positions only. Past trades count as real." actionsBeside>
@@ -53,7 +55,7 @@ function Setups() {
                 <Link
                   to="/playbook/setups/$setupId"
                   params={{ setupId: card.id }}
-                  search={card.kind === 'PAPER' ? { kind: 'PAPER' } : {}}
+                  search={(prev) => ({ ...keepScope(prev), ...(card.kind === 'PAPER' ? { kind: 'PAPER' as const } : {}) })}
                   className={styles.cardName}
                 >
                   {card.name}

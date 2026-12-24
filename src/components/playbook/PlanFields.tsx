@@ -12,6 +12,7 @@ import styles from './Dialog.module.scss'
 import { EXIT_SETTINGS_ANCHOR } from '~/components/exits/settingsAnchor'
 import { pct, priceText, ratio } from '~/components/format'
 import { FormField } from '~/components/trades/FormField'
+import { keepScope } from '~/lib/accountScope'
 import { cx } from '~/lib/cx'
 import { TRAILING_METHODS, type TrailingMethod } from '~/lib/exit/types'
 import type { ExtraTarget } from '~/lib/playbook/types'
@@ -198,7 +199,7 @@ export function FrameworkNote({
     <p className={styles.note}>
       Partial exit {partialExitFraction} · time stop {timeStopDays} sessions · trail {trailingAtrMultiple} × ATR — global
       settings that apply on the next read. Change them in{' '}
-      <Link to="/settings" hash={EXIT_SETTINGS_ANCHOR}>
+      <Link to="/settings" search={keepScope} hash={EXIT_SETTINGS_ANCHOR}>
         Settings
       </Link>
       .

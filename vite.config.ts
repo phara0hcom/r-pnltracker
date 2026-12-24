@@ -248,6 +248,8 @@ export default defineConfig({
             'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex',
           },
         },
+        // As the pages: the same figures, kept only where sign-out can wipe them.
+        '/_serverFn/**': { headers: { 'cache-control': 'private, no-store' } },
         /*
          * Checked for an update on every navigation. Left to an HTTP cache, a
          * browser could keep the previous deploy's worker — and its caching

@@ -22,6 +22,7 @@ import { useAccountFilter } from '~/components/ui/AccountSwitch'
 import { ConfirmButton } from '~/components/ui/ConfirmButton'
 import { MarketFilterControl } from '~/components/ui/MarketFilterControl'
 import { PendingButton } from '~/components/ui/Spinner'
+import { keepScope } from '~/lib/accountScope'
 import { marketParam } from '~/lib/marketScope'
 import {
   KIND_FILTERS,
@@ -92,7 +93,7 @@ function NeedsAction({
                     Archive exit plan
                   </ConfirmButton>
                 ) : null}
-                <Link to="/playbook/$journalId" params={{ journalId: row.id }} className={styles.openLink}>
+                <Link to="/playbook/$journalId" params={{ journalId: row.id }} search={keepScope} className={styles.openLink}>
                   Open<span className="visually-hidden"> {row.symbol}</span>
                 </Link>
               </div>
@@ -159,7 +160,7 @@ function Playbook() {
         }
         actionsBeside
       >
-        <Link to="/playbook/setups" className={styles.openButton}>
+        <Link to="/playbook/setups" search={keepScope} className={styles.openButton}>
           Setups
         </Link>
         <button
@@ -311,7 +312,7 @@ function Playbook() {
         open={opening}
         onOpenChange={setOpening}
         onOpened={(id) => {
-          void navigate({ to: '/playbook/$journalId', params: { journalId: id } })
+          void navigate({ to: '/playbook/$journalId', params: { journalId: id }, search: keepScope })
         }}
       />
       {linking ? (
