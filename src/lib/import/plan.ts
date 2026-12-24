@@ -157,6 +157,8 @@ export interface RestatedTrade {
   id: string
   previousTradeDate: string
   trade: NormalizedTrade
+  /** The stored row is a tombstone: it is re-dated so it still matches, and stays deleted. */
+  isDeleted: boolean
 }
 
 /** A stored row the file carries final figures for — updated in place. */
@@ -308,7 +310,7 @@ export function planImport(
       duplicateTrades++
       continue
     }
-    restatedTrades.push({ id: row!.id, previousTradeDate: row!.tradeDate, trade })
+    restatedTrades.push({ id: row!.id, previousTradeDate: row!.tradeDate, trade, isDeleted: row!.isDeleted })
   }
 
   // Pass three, on whole days. Where the file states a day's fills as
@@ -367,7 +369,8 @@ export function describePlan(plan: ImportPlan): string {
     `${plan.newTrades.length} new trade${plan.newTrades.length === 1 ? '' : 's'}`,
   ]
   if (plan.newDividends.length) parts.push(`${plan.newDividends.length} new dividends`)
-  if (plan.restatedTrades.length) parts.push(`${plan.restatedTrades.length} restated by the broker`)
+  const restated = plan.restatedTrades.filter((row) => !row.isDeleted).length
+  if (restated) parts.push(`${restated} restated by the broker`)
   if (plan.settledTrades.length) parts.push(`${plan.settledTrades.length} now settled`)
   if (plan.supersededTrades.length)
     parts.push(`${plan.supersededTrades.length} intraday fills regrouped at settlement`)

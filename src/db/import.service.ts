@@ -51,8 +51,46 @@ export interface ImportPreview {
   format: string
   plan: ImportPlan
   summary: string
+  /** New ones, not the file's total: re-importing a statement adds none. */
   snapshotCount: number
   cashCount: number
+}
+
+/**
+ * Statement rows earlier files in one upload would add, by the key that stops
+ * them being stored twice. `previewImport` reads it and adds the file's own.
+ */
+export interface CarriedRows {
+  dividends: Set<string>
+  cash: Set<string>
+  snapshots: Set<string>
+}
+
+/** Which of a statement's cash movements and month-end holdings are not stored yet. */
+async function newStatementRows(userId: string, parsed: ParseResult, carried: CarriedRows) {
+  const cash = [...new Set(parsed.cashMovements.map((movement) => movement.sourceRowHash))]
+  const snapshots = [...new Set(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot).id))]
+  const [storedCash, storedSnapshots] = await Promise.all([
+    cash.length
+      ? db
+          .select({ key: cashMovements.sourceRowHash })
+          .from(cashMovements)
+          .where(and(eq(cashMovements.userId, userId), inArray(cashMovements.sourceRowHash, cash)))
+      : [],
+    snapshots.length
+      ? db.select({ key: positionSnapshots.id }).from(positionSnapshots).where(inArray(positionSnapshots.id, snapshots))
+      : [],
+  ])
+  const added = (keys: string[], stored: { key: string }[], seen: Set<string>) => {
+    const known = new Set(stored.map((row) => row.key))
+    const fresh = keys.filter((key) => !known.has(key) && !seen.has(key))
+    for (const key of fresh) seen.add(key)
+    return fresh.length
+  }
+  return {
+    cash: added(cash, storedCash, carried.cash),
+    snapshots: added(snapshots, storedSnapshots, carried.snapshots),
+  }
 }
 
 /** Parse a single uploaded file. Never throws on a bad row. */
@@ -253,6 +291,7 @@ export async function previewImport(
    * as two new trades, where the commit inserts one and restates it.
    */
   pending: readonly StoredTrade[] = [],
+  carried: CarriedRows = { dividends: new Set(), cash: new Set(), snapshots: new Set() },
 ): Promise<ImportPreview> {
   return Sentry.startSpan(
     { name: 'previewImport', op: 'import.preview', attributes: { bytes: bytes.length } },
@@ -274,8 +313,10 @@ export async function previewImport(
       const plan = planImport(
         parsed,
         [...existing.trades.filter((row) => !pendingIds.has(row.id)), ...pending],
-        existing.dividends,
+        new Set([...existing.dividends, ...carried.dividends]),
       )
+      for (const payout of plan.newDividends) carried.dividends.add(payout.sourceRowHash)
+      const fresh = await newStatementRows(userId, parsed, carried)
 
       span.setAttribute('newTrades', plan.newTrades.length)
       span.setAttribute('restatedTrades', plan.restatedTrades.length)
@@ -288,8 +329,8 @@ export async function previewImport(
         format: detectFormat(decodeShiftJis(bytes)) ?? 'UNKNOWN',
         plan,
         summary: describePlan(plan),
-        snapshotCount: parsed.snapshots.length,
-        cashCount: parsed.cashMovements.length,
+        snapshotCount: fresh.snapshots,
+        cashCount: fresh.cash,
       }
     },
   )

@@ -33,12 +33,13 @@ export const Route = createFileRoute('/_authed/import')({
 })
 
 /**
- * Anything larger is not a Rakuten export and would bloat the request body.
+ * Anything larger is not a Rakuten export, and Vercel refuses a request over
+ * 4.5 MB, which base64 reaches from about 3.3 MB of files.
  *
  * Kept in step with the same ceiling in `server/uploads.ts`, which is the one
  * that actually enforces it — this check only saves the round trip.
  */
-const MAX_FILE_BYTES = 5 * 1024 * 1024
+const MAX_FILE_BYTES = 3 * 1024 * 1024
 
 /** Files are read as base64 so Shift-JIS bytes survive JSON transport unaltered. */
 async function toPayload(file: File): Promise<UploadPayload> {
@@ -140,20 +141,38 @@ function Import() {
       setResult(result)
       setPreview(null)
       setDayOrders({})
-      setStaged([])
       setPayloads([])
-      setFailure(null)
-      void queryClient.invalidateQueries()
+      if (result.failed) {
+        // The files stay chosen: uploading them all again skips what is in.
+        setFailure(
+          `${result.failed.filename} — ${result.failed.message} ` +
+            'Files listed under Imported are saved; that one and any after it are not. Upload again to retry: nothing is stored twice.',
+        )
+      } else {
+        setStaged([])
+        setFailure(null)
+      }
     },
     onError: (error: Error) => {
       reportError(error, { mutation: 'commitFiles' })
-      setFailure(error.message || 'The import failed. Nothing was written.')
+      // No answer came back, so how far it got is not known; the preview is no
+      // longer a promise of what importing would change.
+      setPreview(null)
+      setFailure(
+        `${error.message || 'The import did not finish.'} Some files may have been saved. Upload again to see what is left: nothing is stored twice.`,
+      )
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries()
     },
   })
 
+  const busy = doPreview.isPending || doCommit.isPending
+
   /** Stage files locally. Deliberately does not send anything. */
   const stage = (fileList: FileList | null) => {
-    if (!fileList?.length) return
+    // The preview on its way back describes the files already sent.
+    if (!fileList?.length || busy) return
     setFailure(null)
     setPreview(null)
     setResult(null)
@@ -176,6 +195,10 @@ function Import() {
   const upload = async () => {
     const usable = staged.filter((staged) => !staged.problem)
     if (usable.length === 0) return
+    if (usable.reduce((total, staged) => total + staged.file.size, 0) > MAX_FILE_BYTES) {
+      setFailure('Those files are over 3 MB together, more than one upload can carry. Upload them in smaller groups.')
+      return
+    }
     setFailure(null)
     try {
       const list = await Promise.all(usable.map((staged) => toPayload(staged.file)))
@@ -192,8 +215,9 @@ function Import() {
   const totalDupes = preview?.files.reduce((running, file) => running + file.duplicates, 0) ?? 0
   // A file can be worth importing while adding nothing: an export taken after
   // settlement re-dates fills it already holds and corrects their FX.
-  const totalChanges = totalNew + totalRestated
-  const busy = doPreview.isPending || doCommit.isPending
+  // Nor does a statement need a dividend: its cash and month-end holdings count.
+  const totalStatement = preview?.files.reduce((running, file) => running + file.snapshots + file.cash, 0) ?? 0
+  const totalChanges = totalNew + totalRestated + totalStatement
 
   const timeOf = (trade: PreviewOrderTrade) =>
     resolveExecutedAt(trade.tradeDate, times[trade.id] ?? EMPTY_TIME)
@@ -241,6 +265,7 @@ function Import() {
           <input
             type="file"
             multiple
+            disabled={busy}
             accept=".csv"
             className="visually-hidden"
             onChange={(event) => {
@@ -260,7 +285,7 @@ function Import() {
 
       {failure ? (
         <div className={styles.failure} role="alert">
-          <strong>Upload failed.</strong> {failure}
+          <strong>{result?.failed ? 'Import stopped.' : 'That did not work.'}</strong> {failure}
         </div>
       ) : null}
 
@@ -276,6 +301,7 @@ function Import() {
                   type="button"
                   className={styles.removeButton}
                   aria-label={`Remove ${staged.file.name}`}
+                  disabled={busy}
                   onClick={() => {
                     setStaged((prev) => prev.filter((item) => item.file !== staged.file))
                     setPreview(null)
@@ -296,6 +322,7 @@ function Import() {
             </span>
             <ConfirmButton
               confirmLabel="Clear all?"
+              disabled={busy}
               onConfirm={() => {
                 setStaged([])
                 setPreview(null)
@@ -333,6 +360,7 @@ function Import() {
                 <th scope="col" data-numeric>Restated</th>
                 <th scope="col" data-numeric>Duplicates</th>
                 <th scope="col" data-numeric>Snapshots</th>
+                <th scope="col" data-numeric>Cash</th>
                 <th scope="col" data-numeric>Errors</th>
               </tr>
             </thead>
@@ -346,6 +374,7 @@ function Import() {
                   <td data-numeric>{filePreview.restated}</td>
                   <td data-numeric className={styles.dim}>{filePreview.duplicates}</td>
                   <td data-numeric>{filePreview.snapshots}</td>
+                  <td data-numeric>{filePreview.cash}</td>
                   <td data-numeric className={filePreview.errors.length ? styles.loss : undefined}>
                     {filePreview.errors.length}
                   </td>
@@ -473,6 +502,7 @@ function Import() {
             <span className={styles.summary}>
               {totalNew} new record{totalNew === 1 ? '' : 's'}
               {totalRestated > 0 ? `, ${String(totalRestated)} restated` : ''}
+              {totalStatement > 0 ? `, ${String(totalStatement)} month-end holdings and cash movements` : ''}
               {totalDupes > 0 ? `, ${String(totalDupes)} already imported` : ''}
             </span>
             <button

@@ -8,7 +8,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { authed } from './middleware'
 import { fillDividendRates } from '~/db/dividendRates.service'
-import { commitImport, previewImport } from '~/db/import.service'
+import { commitImport, previewImport, type CarriedRows, type ImportResult } from '~/db/import.service'
 import { idFor } from '~/db/mappers'
 import { linkablePositions } from '~/db/playbook.service'
 import { listTrades, setDayOrder, setExecutionTimes } from '~/db/trades.service'
@@ -17,6 +17,7 @@ import { daysToOrder, type OrderCandidate } from '~/lib/import/dayOrder'
 import { timedMarket } from '~/lib/import/executionTime'
 import { figuresOf, orderFilesForImport, type StoredTrade } from '~/lib/import/plan'
 import { reportError } from '~/lib/observability/report'
+import { plainError } from '~/lib/plainError'
 import { quotedPrice } from '~/lib/prices/quoteUnit'
 
 export interface UploadPayload {
@@ -47,7 +48,7 @@ function decode(base64: string): Uint8Array {
  * KB; anything near this is a mistake, and should come back as a message rather
  * than as an out-of-memory crash.
  */
-const MAX_FILE_BYTES = 5 * 1024 * 1024
+const MAX_FILE_BYTES = 3 * 1024 * 1024
 const MAX_FILES = 40
 
 /** Decode an upload payload, refusing anything implausible for a CSV export. */
@@ -146,6 +147,8 @@ export const previewFiles = createServerFn({ method: 'POST' })
     // What earlier files will have written by the time the commit reaches the
     // next one, keyed by row id.
     const pending = new Map<string, StoredTrade>()
+    // The same for a statement's rows, which only ever arrive once.
+    const carried: CarriedRows = { dividends: new Set(), cash: new Set(), snapshots: new Set() }
     // Stored rows a settled export regroups away, which the commit deletes.
     const removed = new Set<string>()
     const asStored = (id: string, trade: NormalizedTrade): StoredTrade => ({
@@ -170,6 +173,7 @@ export const previewFiles = createServerFn({ method: 'POST' })
         file.filename,
         file.bytes,
         [...pending.values()],
+        carried,
       )
       for (const trade of preview.plan.newTrades) {
         // The id the commit will insert it under — see `toTradeRow`.
@@ -177,10 +181,15 @@ export const previewFiles = createServerFn({ method: 'POST' })
         incoming.set(id, { id, trade, incoming: true })
         pending.set(id, asStored(id, trade))
       }
+      // A deleted row takes the new date so it stays recognised, and stays
+      // deleted: to the owner it is a trade already dealt with, not a change.
+      const shown = preview.plan.restatedTrades.filter((restated) => !restated.isDeleted)
       for (const restated of preview.plan.restatedTrades) {
         // A restatement keeps the row id, including one an earlier file adds.
-        incoming.set(restated.id, { id: restated.id, trade: restated.trade, incoming: true })
-        pending.set(restated.id, asStored(restated.id, restated.trade))
+        if (!restated.isDeleted) {
+          incoming.set(restated.id, { id: restated.id, trade: restated.trade, incoming: true })
+        }
+        pending.set(restated.id, { ...asStored(restated.id, restated.trade), isDeleted: restated.isDeleted })
       }
       for (const settled of preview.plan.settledTrades) {
         pending.set(settled.id, asStored(settled.id, settled.trade))
@@ -198,10 +207,13 @@ export const previewFiles = createServerFn({ method: 'POST' })
         newTrades: preview.plan.newTrades.length,
         newDividends: preview.plan.newDividends.length,
         restated:
-          preview.plan.restatedTrades.length +
+          shown.length +
           preview.plan.settledTrades.length +
           preview.plan.supersededTrades.length,
-        duplicates: preview.plan.duplicateTrades + preview.plan.duplicateDividends,
+        duplicates:
+          preview.plan.duplicateTrades +
+          preview.plan.duplicateDividends +
+          (preview.plan.restatedTrades.length - shown.length),
         snapshots: preview.snapshotCount,
         cash: preview.cashCount,
         errors: preview.plan.errors.map((error) => ({ line: error.line, message: error.message })),
@@ -253,6 +265,11 @@ export interface CommitSummary {
 
 export interface CommitResult {
   files: CommitSummary[]
+  /**
+   * The file that could not be saved, if one could not. Each file is its own
+   * transaction, so those listed above are in, and any after it were not tried.
+   */
+  failed: { filename: string; message: string } | null
   /** Days whose order was refused, with why. The trades themselves imported. */
   orderProblems: string[]
   /**
@@ -278,8 +295,21 @@ export const commitFiles = createServerFn({ method: 'POST' })
     // so a trade file must be committed before a statement that references it.
     // `orderFilesForImport` guarantees that order rather than assuming it.
     console.warn(`[import] commit ${String(data.files.length)} file(s)`)
+    let failed: CommitResult['failed'] = null
     for (const file of orderFilesForImport(decodeChecked(data.files))) {
-      const result = await commitImport(context.userId, file.filename, file.bytes)
+      let result: ImportResult
+      try {
+        result = await commitImport(context.userId, file.filename, file.bytes)
+      } catch (error) {
+        reportError(error, { phase: 'commit-file' })
+        const shown = plainError(error)
+        failed = {
+          filename: file.filename,
+          message: shown instanceof Error ? shown.message : 'It could not be saved.',
+        }
+        // A statement needs the trades before it, so nothing after is tried.
+        break
+      }
       out.push({
         filename: file.filename,
         tradesInserted: result.tradesInserted,
@@ -299,13 +329,20 @@ export const commitFiles = createServerFn({ method: 'POST' })
       if (at && Number.isNaN(at.getTime())) throw new Error(`Unreadable execution time for ${id}.`)
       times.set(id, at)
     }
-    await setExecutionTimes(context.userId, times)
+    // The trades are in by now, so nothing from here on may report that they are not.
+    const orderProblems: string[] = []
+    await setExecutionTimes(context.userId, times).catch((error: unknown) => {
+      reportError(error, { phase: 'execution-times' })
+      orderProblems.push('The execution times could not be saved. Add them on Trades.')
+    })
 
     // After every file, because an order can span rows from several of them.
     // Each day is its own write: one refused order must not undo the import.
-    const orderProblems: string[] = []
     for (const day of data.order ?? []) {
-      const applied = await setDayOrder(context.userId, day.date, day.ids)
+      const applied = await setDayOrder(context.userId, day.date, day.ids).catch((error: unknown) => {
+        reportError(error, { phase: 'day-order' })
+        return { ok: false as const, message: 'the order could not be saved.' }
+      })
       if (!applied.ok) orderProblems.push(`${day.date}: ${applied.message}`)
     }
     // Only a reminder, read after the commit: failing here would report trades
@@ -319,5 +356,5 @@ export const commitFiles = createServerFn({ method: 'POST' })
     await fillDividendRates(context.userId).catch((error: unknown) => {
       reportError(error, { phase: 'dividend-rates' })
     })
-    return { files: out, orderProblems, positionsToLink }
+    return { files: out, failed, orderProblems, positionsToLink }
   })
