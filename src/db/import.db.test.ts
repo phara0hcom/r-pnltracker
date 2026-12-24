@@ -54,6 +54,7 @@ beforeEach(async () => {
   await sql!.query('delete from trades')
   await sql!.query('delete from dividends')
   await sql!.query('delete from import_batches')
+  await sql!.query('delete from position_snapshots')
   await sql!.query('delete from instruments')
 })
 
@@ -503,5 +504,36 @@ describe.skipIf(!containerAvailable)('a statement imported before its trades', (
         attribution_confident: true,
       },
     ])
+  })
+})
+
+describe.skipIf(!containerAvailable)('month-end holdings', () => {
+  const statement = () =>
+    Uint8Array.from(
+      iconv.encode(
+        [
+          '"お預り残高"',
+          '"商品等","口座","銘柄名（銘柄コード）","数量","単位","口／額面","評価単価","通貨","評価金額","通貨","備考"',
+          '"外国株式","特定","ＣＯＮＡＧＲＡ　ＢＲＡＮＤＳ","250","株","","15","ＵＳドル","600,000","円",""',
+          '"外国株式","特定","ＴＥＮＡＢＬＥ　ＨＬＤ","10","株","","30","ＵＳドル","45,000","円",""',
+        ].join('\r\n'),
+        'Shift_JIS',
+      ),
+    )
+
+  it('point at the traded instrument, and never create one under the printed name', async () => {
+    await imports!.commitImport(USER, BEFORE, beforeSettlement())
+    await imports!.commitImport(USER, '20260731_torizan.csv', statement())
+
+    const holdings = await sql!.query(
+      `select s.symbol as printed, i.symbol from position_snapshots s
+         left join instruments i on i.id = s.instrument_id order by 1`,
+    )
+    expect(holdings.rows).toEqual([
+      { printed: 'CONAGRA BRANDS', symbol: 'CAG' },
+      { printed: 'TENABLE HLD', symbol: null },
+    ])
+    const instruments = await sql!.query('select symbol from instruments')
+    expect(instruments.rows).toEqual([{ symbol: 'CAG' }])
   })
 })

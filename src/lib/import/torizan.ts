@@ -163,7 +163,10 @@ function parseHoldingRow(
   const assetClass = holdingAssetClass(cols[0] ?? '')
   if (!assetClass) return // cash rows and other products
 
-  const accountType = parseAccountType(cols[1])
+  // This table alone writes 旧NISA as a bare `NISA`; the two new frames are
+  // Ｎ成長 and Ｎ積立. Unread, those holdings were left out without a word.
+  const label = toHalfWidth(cols[1] ?? '')
+  const accountType = label === 'NISA' ? 'NISA_OLD' : parseAccountType(label)
   if (!accountType) return
 
   const { name, code } = extractCode(cols[2] ?? '')

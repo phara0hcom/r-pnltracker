@@ -12,6 +12,7 @@
  */
 import * as Sentry from '@sentry/tanstackstart-react'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { createStatementResolver } from '../lib/domain/instruments'
 import { emptyParseResult, type ParseResult } from '../lib/domain/types'
 import { decodeShiftJis } from '../lib/import/decode'
 import { carriedTimes } from '../lib/import/executionTime'
@@ -24,6 +25,7 @@ import {
 } from '../lib/import/plan'
 import { parseTorizan } from '../lib/import/torizan'
 import { detectFormat, parseTradeHistory } from '../lib/import/tradeHistory'
+import { toHalfWidth } from '../lib/import/util'
 import { attributeDividends, payoutAssetClass } from '../lib/tax/dividends'
 import {
   dec,
@@ -69,7 +71,7 @@ export interface CarriedRows {
 /** Which of a statement's cash movements and month-end holdings are not stored yet. */
 async function newStatementRows(userId: string, parsed: ParseResult, carried: CarriedRows) {
   const cash = [...new Set(parsed.cashMovements.map((movement) => movement.sourceRowHash))]
-  const snapshots = [...new Set(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot).id))]
+  const snapshots = [...new Set(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot, null).id))]
   const [storedCash, storedSnapshots] = await Promise.all([
     cash.length
       ? db
@@ -401,31 +403,11 @@ export async function commitImport(
       errors: plan.errors.map((error) => ({ line: error.line, message: error.message })),
     })
 
-    // Instruments first — trades, dividends and snapshots all reference them.
-    //
-    // Both sources state an asset class, but they are not equally trustworthy:
-    // the trade history carries full metadata, while a statement only knows what
-    // its section header said. So snapshots insert weakly and the trade history
-    // overwrites, which also repairs any row an earlier statement-first import
-    // classified wrongly — that used to be permanent, because the class is read
-    // back from this table for every trade the engine sees.
+    // Instruments first — the trades reference them. The trade history carries
+    // full metadata, so it overwrites what a dividend's name alone gave a row.
     const dedupe = <T extends { id: string }>(rows: T[]): T[] => {
       const seen = new Set<string>()
       return rows.filter((row) => (seen.has(row.id) ? false : (seen.add(row.id), true)))
-    }
-
-    const fromSnapshots = dedupe(
-      parsed.snapshots.map((snapshot) =>
-        toInstrumentRow({
-          symbol: snapshot.symbol,
-          name: snapshot.name,
-          assetClass: snapshot.assetClass,
-          currency: snapshot.assetClass === 'US_EQUITY' ? 'USD' : 'JPY',
-        }),
-      ),
-    )
-    if (fromSnapshots.length) {
-      await tx.insert(instruments).values(fromSnapshots).onConflictDoNothing()
     }
 
     const fromTrades = dedupe(
@@ -605,10 +587,10 @@ export async function commitImport(
     if (plan.newDividends.length) {
       const attributed = attributeDividends(plan.newDividends, await tradeHistory(tx, userId))
 
-      // A payout can name something no trade or snapshot has — a dollar MMF is
-      // in neither — and `instrument_id` is a foreign key, so without its own
-      // row that one payout fails the whole statement. Weak, like the snapshots:
-      // an instrument already stored knows more than the cash ledger does.
+      // A payout can name something no trade has — a dollar MMF — and
+      // `instrument_id` is a foreign key, so without its own row that one payout
+      // fails the whole statement. Weak, because an instrument already stored
+      // knows more than the cash ledger does.
       await tx
         .insert(instruments)
         .values(
@@ -632,9 +614,19 @@ export async function commitImport(
     }
 
     if (parsed.snapshots.length) {
+      // Matched to a traded instrument, never given one of its own: a statement
+      // prints `TENABLE HLD` for TENB, which filed every US share and fund held
+      // a second time under its shortened name.
+      const history = await tradeHistory(tx, userId)
+      const traded = new Set(history.map((trade) => trade.symbol))
+      const resolve = createStatementResolver(history, toHalfWidth)
+      const symbolOf = (name: string) => {
+        const symbol = traded.has(name) ? name : resolve(name)
+        return symbol !== null && traded.has(symbol) ? symbol : null
+      }
       await tx
         .insert(positionSnapshots)
-        .values(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot)))
+        .values(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot, symbolOf(snapshot.symbol))))
         .onConflictDoNothing()
     }
 

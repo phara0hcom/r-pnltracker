@@ -201,11 +201,12 @@ export function toCashRow(userId: string, c: NormalizedCashMovement) {
   }
 }
 
-export function toSnapshotRow(userId: string, s: PositionSnapshot) {
+/** `symbol` is the instrument it was matched to, or null when none was. */
+export function toSnapshotRow(userId: string, s: PositionSnapshot, symbol: string | null) {
   return {
     id: idFor('snapshot', userId, s.asOf, s.symbol, s.accountType),
     userId,
-    instrumentId: instrumentId(s.symbol),
+    instrumentId: symbol === null ? null : instrumentId(symbol),
     asOf: s.asOf,
     symbol: s.symbol,
     accountType: s.accountType satisfies AccountType,

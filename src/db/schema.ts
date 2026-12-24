@@ -48,18 +48,6 @@ export const dividendKindEnum = pgEnum('dividend_kind', ['DIVIDEND', 'DISTRIBUTI
 export const originEnum = pgEnum('origin', ['IMPORT', 'MANUAL'])
 export const cashKindEnum = pgEnum('cash_kind', ['DEPOSIT', 'WITHDRAWAL', 'TRANSFER'])
 export const priceSourceEnum = pgEnum('price_source', ['FINNHUB', 'SCRAPE', 'MANUAL', 'STALE', 'FEED'])
-/**
- * How a webhook delivery ended.
- *
- * `STORED` covers a bar that landed, whether or not its close was publishable —
- * a fund has no quotable price and a replayed bar is refused, and neither is a
- * failure of the delivery.
- */
-export const feedDeliveryOutcomeEnum = pgEnum('feed_delivery_outcome', [
-  'STORED',
-  'UNKNOWN_TICKER',
-  'INVALID_PAYLOAD',
-])
 /** How the exit-rule trailing stop is computed once Target 1 is taken. */
 export const trailingMethodEnum = pgEnum('trailing_method', ['ATR', 'SMA10', 'SMA20'])
 
@@ -244,7 +232,6 @@ export const trades = pgTable(
     // The idempotency guarantee: the DB, not the app, is the final arbiter.
     uniqueIndex('trades_user_hash_uq').on(table.userId, table.sourceRowHash),
     index('trades_user_trade_date_idx').on(table.userId, table.tradeDate),
-    index('trades_user_settle_date_idx').on(table.userId, table.settleDate),
     // The engine walks pools keyed by (instrument, account) in date order.
     index('trades_pool_idx').on(table.userId, table.instrumentId, table.accountType, table.tradeDate),
     // Every read path filters out tombstones.
@@ -326,7 +313,6 @@ export const cashMovements = pgTable(
   },
   (table) => [
     uniqueIndex('cash_user_hash_uq').on(table.userId, table.sourceRowHash),
-    index('cash_user_date_idx').on(table.userId, table.date),
   ],
 )
 
@@ -344,6 +330,7 @@ export const positionSnapshots = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
+    /** Null when no imported trade matches the name the statement prints. */
     instrumentId: text('instrument_id').references(() => instruments.id),
     asOf: date('as_of').notNull(),
     symbol: varchar('symbol', { length: 128 }).notNull(),
@@ -353,7 +340,6 @@ export const positionSnapshots = pgTable(
   },
   (table) => [
     uniqueIndex('snapshot_uq').on(table.userId, table.asOf, table.symbol, table.accountType),
-    index('snapshot_user_asof_idx').on(table.userId, table.asOf),
   ],
 )
 
@@ -380,7 +366,6 @@ export const priceCache = pgTable(
     fetchedAt: timestamp('fetched_at').notNull().defaultNow(),
   },
   (table) => [
-    index('price_cache_fetched_idx').on(table.fetchedAt),
     check('price_cache_price_positive', sql`${table.price} > 0`),
   ],
 )
@@ -454,7 +439,6 @@ export const notes = pgTable(
   (table) => [
     // One note per day keeps the calendar unambiguous.
     uniqueIndex('notes_user_date_uq').on(table.userId, table.date),
-    index('notes_user_date_idx').on(table.userId, table.date),
     check('notes_mood_range', sql`${table.mood} between 1 and 5`),
     check('notes_motivation_range', sql`${table.motivation} between 1 and 5`),
   ],
@@ -623,61 +607,6 @@ export const exitFeedBars = pgTable(
     primaryKey({ columns: [table.instrumentId, table.tradingDay] }),
     index('exit_feed_day_idx').on(table.tradingDay),
   ],
-)
-
-/**
- * One row per webhook delivery that got past the secret.
- *
- * The feed is invisible by design — TradingView reports a delivery failure as a
- * status code and nothing else, and the endpoint answers a machine, so there is
- * no screen where a slow or refused call would otherwise show up. This is that
- * screen's data: when the call arrived, how long the server spent on it, and
- * whether the bar was actually stored. The question it exists to answer is the
- * one that cannot be answered from `exit_feed_bars` alone — whether a delivery
- * was *processed* and merely answered too late for TradingView to wait.
- *
- * Unscoped by user, like the bars and prices it describes.
- *
- * **Only authenticated deliveries are recorded.** A wrong secret is answered
- * with a 404 and no write at all: this table is reachable from an endpoint
- * anyone can POST to, and logging rejected probes would let one fill it.
- */
-export const exitFeedDeliveries = pgTable(
-  'exit_feed_deliveries',
-  {
-    id: text('id').primaryKey(),
-    /** When the handler took the request, from the server's own clock. */
-    receivedAt: timestamp('received_at').notNull(),
-    /**
-     * Server-side handling time: the work, measured to just before this row is
-     * written. It excludes writing the row itself, which is the cost of
-     * observing rather than of the delivery, and it cannot include the response
-     * travelling back — no server can measure that.
-     */
-    durationMs: integer('duration_ms').notNull(),
-    outcome: feedDeliveryOutcomeEnum('outcome').notNull(),
-    /** The HTTP status actually returned, so a 4xx is visible as such. */
-    status: smallint('status').notNull(),
-
-    /** As sent. Kept even when it matches no instrument — that is the finding. */
-    ticker: varchar('ticker', { length: 128 }),
-    exchange: varchar('exchange', { length: 32 }),
-    instrumentId: text('instrument_id').references(() => instruments.id, {
-      onDelete: 'set null',
-    }),
-    tradingDay: date('trading_day'),
-    /** Plans whose entry ATR this bar completed; null when nothing was stored. */
-    backfilled: integer('backfilled'),
-    /** Whether the close became the instrument's current price. */
-    priced: boolean('priced'),
-    /**
-     * Why a payload was refused, or why a stored bar's close was not published.
-     * The second case used to reach the console only, where nobody was looking.
-     */
-    detail: text('detail'),
-  },
-  // Every read of this table is "the most recent deliveries", newest first.
-  (table) => [index('exit_feed_deliveries_received_idx').on(table.receivedAt)],
 )
 
 /**
@@ -905,5 +834,4 @@ export type DbPriceOverride = typeof priceOverrides.$inferSelect
 export type DbExitRule = typeof exitRules.$inferSelect
 export type NewDbExitRule = typeof exitRules.$inferInsert
 export type DbExitFeedBar = typeof exitFeedBars.$inferSelect
-export type DbExitFeedDelivery = typeof exitFeedDeliveries.$inferSelect
 export type DbExitSettings = typeof exitSettings.$inferSelect
