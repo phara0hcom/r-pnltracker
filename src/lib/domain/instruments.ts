@@ -19,6 +19,9 @@
 const FUND_ALIASES: Readonly<Record<string, string>> = {
   '楽天・日経225インデックス・ファンド(楽天・日経225)':
     '楽天・プラス・日経225インデックス・ファンド(楽天・プラス・日経225)',
+  // Not renamed: the dividend list spells out what the monthly statement
+  // shortens, and no trade history lists it to give a third form.
+  'ノーザン・トラスト・米ドル・リクイディティ・ファンド(楽天・米ドルMMF)': '楽天米ドルMMF',
 }
 
 /** Resolve a raw instrument name/ticker to its canonical identity. */

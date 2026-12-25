@@ -62,7 +62,7 @@ import { valuePosition, type PositionValue } from '~/lib/pnl/positionValue'
 import { usdResult, type UsdResult } from '~/lib/pnl/usdResult'
 import { quotedPrice } from '~/lib/prices/quoteUnit'
 import { bySymbol, computeStats, dailyPnl } from '~/lib/stats/stats'
-import { yenOf } from '~/lib/tax/dividends'
+import { foreignTaxOf, yenOf } from '~/lib/tax/dividends'
 import { findReinvestment } from '~/lib/tax/reinvestment'
 import { buildYearOverYear, CARRYFORWARD_YEARS, type TaxYearBasis } from '~/lib/tax/report'
 
@@ -388,11 +388,11 @@ export const getTax = createServerFn({ method: 'GET' })
         accountType: payout.accountType,
         currency: payout.currency,
         grossAmount: payout.grossAmount.toFixed(payout.currency === 'USD' ? 2 : 0),
-        tax: payout.incomeTax.add(payout.localTax).toFixed(payout.currency === 'USD' ? 2 : 0),
+        tax: payout.incomeTax.add(payout.localTax).add(foreignTaxOf(payout)).toFixed(payout.currency === 'USD' ? 2 : 0),
         netAmount: payout.netAmount.toFixed(payout.currency === 'USD' ? 2 : 0),
         yen: inYen && {
           gross: inYen.gross.toFixed(0),
-          tax: inYen.incomeTax.add(inYen.localTax).toFixed(0),
+          tax: inYen.incomeTax.add(inYen.localTax).add(inYen.foreignTax).toFixed(0),
           net: inYen.net.toFixed(0),
         },
         isTaxable: payout.isTaxable,
@@ -417,11 +417,15 @@ export interface DividendRow {
   grossAmount: string
   incomeTax: string
   localTax: string
+  /** Withheld by the country it was paid from. */
+  foreignTax: string
   netAmount: string
-  /** The same four in yen, which totals add; null for a dollar payout with no rate yet. */
-  yen: { gross: string; incomeTax: string; localTax: string; net: string } | null
-  /** The TTB a dollar payout was converted at. */
+  /** The same in yen, which totals add; null for a dollar payout with no rate yet. */
+  yen: { gross: string; incomeTax: string; localTax: string; foreignTax: string; net: string } | null
+  /** What a dollar payout was converted at: Rakuten's rate, or a bank's TTB until that is known. */
   fxRate: string | null
+  /** Rakuten's own figures, rather than worked out from the amount credited. */
+  isStated: boolean
   isTaxable: boolean
   /**
    * False when the paying account had to be inferred — the statement's cash
@@ -500,7 +504,8 @@ export const getDividends = createServerFn({ method: 'GET' })
 
     const out: DividendRow[] = rows.map(({ d: payout, instrument }) => {
       const places = payout.currency === 'USD' ? 2 : 0
-      const inYen = yenOf(fromDividendRow(payout))
+      const attributed = fromDividendRow(payout)
+      const inYen = yenOf(attributed)
       const netAmount = ZERO.add(payout.netAmount).toFixed(places)
       const symbol = instrument?.symbol ?? ''
       // Matched against *every* trade, deliberately not `scopedTrades`: Rakuten
@@ -522,14 +527,17 @@ export const getDividends = createServerFn({ method: 'GET' })
         grossAmount: ZERO.add(payout.grossAmount).toFixed(places),
         incomeTax: ZERO.add(payout.incomeTax).toFixed(places),
         localTax: ZERO.add(payout.localTax).toFixed(places),
+        foreignTax: foreignTaxOf(attributed).toFixed(places),
         netAmount,
         yen: inYen && {
           gross: inYen.gross.toFixed(0),
           incomeTax: inYen.incomeTax.toFixed(0),
           localTax: inYen.localTax.toFixed(0),
+          foreignTax: inYen.foreignTax.toFixed(0),
           net: inYen.net.toFixed(0),
         },
         fxRate: payout.fxRate == null ? null : ZERO.add(payout.fxRate).toFixed(2),
+        isStated: payout.isStated,
         isTaxable: payout.isTaxable,
         confident: payout.attributionConfident,
         reinvestedJpy: reinvested ? reinvested.netAmountJpy.toFixed(0) : null,
@@ -570,6 +578,7 @@ export const getDividends = createServerFn({ method: 'GET' })
         gross: sumRows(inYen, (row) => row.yen?.gross ?? '0').toFixed(0),
         tax: sumRows(inYen, (row) => row.yen?.incomeTax ?? '0')
           .add(sumRows(inYen, (row) => row.yen?.localTax ?? '0'))
+          .add(sumRows(inYen, (row) => row.yen?.foreignTax ?? '0'))
           .toFixed(0),
         net: sumRows(inYen, (row) => row.yen?.net ?? '0').toFixed(0),
         taxFreeGross: sumRows(
@@ -591,6 +600,7 @@ export const getDividends = createServerFn({ method: 'GET' })
           gross: sumRows(rows, (row) => row.yen?.gross ?? '0').toFixed(0),
           tax: sumRows(rows, (row) => row.yen?.incomeTax ?? '0')
             .add(sumRows(rows, (row) => row.yen?.localTax ?? '0'))
+            .add(sumRows(rows, (row) => row.yen?.foreignTax ?? '0'))
             .toFixed(0),
           net: sumRows(rows, (row) => row.yen?.net ?? '0').toFixed(0),
           count: rows.length,

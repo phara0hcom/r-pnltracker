@@ -578,3 +578,53 @@ describe.skipIf(!containerAvailable)('the file behind an import', () => {
     expect(await files!.listImportFiles(USER)).toHaveLength(0)
   })
 })
+
+describe.skipIf(!containerAvailable)('a dividend list over a statement', () => {
+  const sjis = (lines: string[]) => Uint8Array.from(iconv.encode(lines.join('\r\n'), 'Shift_JIS'))
+  const statement = () =>
+    sjis([
+      '"取引明細（金銭及び有価証券の推移）"',
+      '"受渡年月日","約定年月日","通貨名","取引","商品","摘要・銘柄名","数量","単位","単価","通貨","お預り金の減少","お預り金の増加"',
+      '"","","【ＵＳドル　　　　（USD ）】","","","","","","","","",""',
+      '"2026/11/30","","【ＵＳドル　　　　（USD ）】","分配金","","楽天米ドルＭＭＦ　　","","","","","","0.94"',
+    ])
+  const list = () =>
+    sjis([
+      '配当金・分配金・利金一覧',
+      '入金日(受渡日),商品,口座,銘柄コード,銘柄,受取通貨',
+      '"2026/10/01","米国株式","特定・一般","SOXL","DRX SEMICON BL3X","USドル","0.0929","29","2.69","42","157.12","156.46","75","1.95"',
+      '"2026/11/30","外貨建MMF","特定・一般","","ノーザン・トラスト・米ドル・リクイディティ・ファンド(楽天・米ドルMMF)","USドル","-","94","1.16","-","-","158.39","37","0.94"',
+    ])
+  const stored = async () =>
+    (
+      await sql!.query<Record<string, unknown>>(
+        `select i.symbol, i.asset_class, d.gross_amount::float8 gross, d.fx_rate::float8 rate,
+                d.foreign_tax_jpy::float8 abroad, d.is_stated, d.attribution_confident confident
+           from dividends d join instruments i on i.id = d.instrument_id order by d.pay_date`,
+      )
+    ).rows
+  const FINAL = [
+    { symbol: 'SOXL', asset_class: 'US_EQUITY', gross: 2.69, rate: 156.46, abroad: 42, is_stated: true, confident: true },
+    { symbol: '楽天米ドルMMF', asset_class: 'FUND', gross: 1.16, rate: 158.39, abroad: 0, is_stated: true, confident: true },
+  ]
+
+  it('corrects the stored payout, adds the rest, and stays put on re-import', async () => {
+    await imports!.commitImport(USER, '20261130_torizan.csv', statement())
+    const first = await imports!.commitImport(USER, 'dividendlist_20261225.csv', list())
+    expect(first).toMatchObject({ dividendsInserted: 1, dividendsRestated: 1 })
+    expect(await stored()).toEqual(FINAL)
+
+    await imports!.commitImport(USER, '20261130_torizan.csv', statement())
+    await imports!.commitImport(USER, 'dividendlist_20261225.csv', list())
+    expect(await stored()).toEqual(FINAL)
+  })
+
+  it('ends the same when the list comes first, and never looks up a rate', async () => {
+    await imports!.commitImport(USER, 'dividendlist_20261225.csv', list())
+    await imports!.commitImport(USER, '20261130_torizan.csv', statement())
+    expect(await stored()).toEqual(FINAL)
+    fetchUsdTtb.mockReset()
+    expect(await dividendRates!.fillDividendRates(USER)).toBe(0)
+    expect(fetchUsdTtb).not.toHaveBeenCalled()
+  })
+})

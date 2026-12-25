@@ -328,9 +328,8 @@ function Tax() {
             <>
               {dividendsTable}
               <p className={styles.note}>
-                A payout in dollars counts at the bank&apos;s TTB for its pay date. US
-                share dividends are not included — Rakuten reports them in a separate 外国株式配当金計算書
-                that is not part of the trade-history or 取引残高報告書 exports.
+                Tax includes any withheld abroad. US share dividends come only from the
+                配当金・分配金・利金 list, so import that for them to be counted.
               </p>
             </>
           ) : null}
@@ -375,9 +374,8 @@ function Tax() {
               <p className={styles.colDesc}>Attributed to accounts by matching holdings.</p>
               {dividendsTable}
               <p className={styles.note}>
-                A payout in dollars counts at the bank&apos;s TTB for its pay date. US
-                share dividends are not included — Rakuten reports them in a separate 外国株式配当金計算書
-                that is not part of the trade-history or 取引残高報告書 exports.
+                Tax includes any withheld abroad. US share dividends come only from the
+                配当金・分配金・利金 list, so import that for them to be counted.
               </p>
             </section>
           </div>

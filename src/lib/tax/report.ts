@@ -133,7 +133,9 @@ export function summarizeYear(
     .filter((payout) => payout.isTaxable)
     .reduce((running, payout) => running.add(payout.gross), ZERO)
   const dividendTaxWithheld = payouts.reduce(
-    (running, payout) => running.add(payout.incomeTax).add(payout.localTax),
+    (running, payout) =>
+      // `nisaDividends` is net, so foreign tax taken there is already off.
+      running.add(payout.incomeTax).add(payout.localTax).add(payout.isTaxable ? payout.foreignTax : ZERO),
     ZERO,
   )
 

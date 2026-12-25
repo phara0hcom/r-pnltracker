@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { emptyParseResult, type ParseResult } from '../domain/types'
+import { emptyParseResult, type NormalizedDividend, type ParseResult } from '../domain/types'
 import {
   asStored,
   loadAllStatements,
@@ -16,7 +16,7 @@ import {
   torizanFiles,
   tradeHistoryFiles,
 } from './loadFixtures'
-import { orderFilesForImport, planImport } from './plan'
+import { orderFilesForImport, planImport, type StoredDividend } from './plan'
 import { parseTorizan } from './torizan'
 import { parseTradeHistory } from './tradeHistory'
 
@@ -122,9 +122,21 @@ describe('overlapping exports', () => {
   })
 })
 
+const asStoredDividends = (payouts: NormalizedDividend[]): StoredDividend[] =>
+  payouts.map((payout) => ({
+    id: payout.sourceRowHash,
+    sourceRowHash: payout.sourceRowHash,
+    symbol: payout.symbol,
+    payDate: payout.payDate,
+    kind: payout.kind,
+    currency: payout.currency,
+    netAmount: payout.netAmount.toFixed(),
+    isStated: payout.stated !== undefined,
+  }))
+
 describe('dividends', () => {
   it('does not re-add dividends from overlapping monthly statements', () => {
-    const stored = new Set(statements.dividends.map((day) => day.sourceRowHash))
+    const stored = asStoredDividends(statements.dividends)
     const again = loadAllStatements()
     const plan = planImport(again, [], stored)
     expect(plan.newDividends).toHaveLength(0)
@@ -134,10 +146,8 @@ describe('dividends', () => {
   it('accepts dividends from a statement not yet imported', () => {
     const files = torizanFiles()
     const allButLast = files.slice(0, -1)
-    const stored = new Set(
-      allButLast
-        .flatMap((point) => parseTorizan(readShiftJisFile(point), basename(point)).dividends)
-        .map((day) => day.sourceRowHash),
+    const stored = asStoredDividends(
+      allButLast.flatMap((point) => parseTorizan(readShiftJisFile(point), basename(point)).dividends),
     )
     const last = parseTorizan(readShiftJisFile(files.at(-1)!), basename(files.at(-1)!))
     const plan = planImport(last, [], stored)

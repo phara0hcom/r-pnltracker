@@ -166,6 +166,24 @@ export interface NormalizedDividend {
   currency: Currency
   sourceRowHash: string
   sourceFile: string
+  /** Rakuten's own figures, from the 配当金・分配金・利金 list. A statement gives none. */
+  stated?: StatedPayout
+}
+
+/** What the statement leaves to be worked out and the dividend list states. */
+export interface StatedPayout {
+  assetClass: AssetClass
+  grossAmount: Decimal
+  /** Domestic tax in the payout's own currency. */
+  incomeTax: Decimal
+  localTax: Decimal
+  isTaxable: boolean
+  /** 申告レート, and the domestic tax in yen. Null on a yen payout. */
+  fxRate: Decimal | null
+  incomeTaxJpy: Decimal | null
+  localTaxJpy: Decimal | null
+  /** 外国税額: what the US withheld, in yen. Taken even in a NISA account. */
+  foreignTaxJpy: Decimal
 }
 
 /** Month-end holdings from 取引残高報告書 — used purely to validate the engine. */

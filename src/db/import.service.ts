@@ -13,14 +13,16 @@
 import * as Sentry from '@sentry/tanstackstart-react'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { createStatementResolver } from '../lib/domain/instruments'
-import { emptyParseResult, type ParseResult } from '../lib/domain/types'
+import { emptyParseResult, type NormalizedDividend, type ParseResult } from '../lib/domain/types'
 import { decodeShiftJis } from '../lib/import/decode'
+import { parseDividendList } from '../lib/import/dividendList'
 import { carriedTimes } from '../lib/import/executionTime'
 import {
   describePlan,
   figuresOf,
   planImport,
   type ImportPlan,
+  type StoredDividend,
   type StoredTrade,
 } from '../lib/import/plan'
 import { parseTorizan } from '../lib/import/torizan'
@@ -66,7 +68,8 @@ export interface ImportPreview {
  * them being stored twice. `previewImport` reads it and adds the file's own.
  */
 export interface CarriedRows {
-  dividends: Set<string>
+  /** As stored rows, by id: a list can restate a payout an earlier file adds. */
+  dividends: Map<string, StoredDividend>
   cash: Set<string>
   snapshots: Set<string>
 }
@@ -100,7 +103,7 @@ async function newStatementRows(userId: string, parsed: ParseResult, carried: Ca
 
 /** The formats `parseFile` reads. The rest are refused, so their files are not kept. */
 const isImportable = (format: ReturnType<typeof detectFormat>) =>
-  format === 'JP' || format === 'US' || format === 'INVST' || format === 'TORIZAN'
+  format === 'JP' || format === 'US' || format === 'INVST' || format === 'TORIZAN' || format === 'DIVIDENDS'
 
 /** Parse a single uploaded file. Never throws on a bad row. */
 export function parseFile(filename: string, bytes: Uint8Array): ParseResult {
@@ -114,6 +117,8 @@ export function parseFile(filename: string, bytes: Uint8Array): ParseResult {
       return parseTradeHistory(text, filename)
     case 'TORIZAN':
       return parseTorizan(text, filename)
+    case 'DIVIDENDS':
+      return parseDividendList(text, filename)
     case 'TORIHOU':
     case 'GAIKABU':
     case null:
@@ -126,7 +131,7 @@ export function parseFile(filename: string, bytes: Uint8Array): ParseResult {
         line: 0,
         message:
           format === null
-            ? 'Unrecognised file. Expected a Rakuten tradehistory or 取引残高報告書 CSV.'
+            ? 'Unrecognised file. Expected a Rakuten tradehistory, 配当金・分配金・利金 or 取引残高報告書 CSV.'
             : `${format} files duplicate the trade history and are not imported.`,
       })
       return result
@@ -143,7 +148,7 @@ export function parseFile(filename: string, bytes: Uint8Array): ParseResult {
  */
 async function existingRows(userId: string): Promise<{
   trades: StoredTrade[]
-  dividends: Set<string>
+  dividends: StoredDividend[]
 }> {
   const [tradeRows, dividendRows] = await Promise.all([
     db
@@ -172,7 +177,20 @@ async function existingRows(userId: string): Promise<{
       .from(trades)
       .innerJoin(instruments, eq(trades.instrumentId, instruments.id))
       .where(eq(trades.userId, userId)),
-    db.select({ h: dividends.sourceRowHash }).from(dividends).where(eq(dividends.userId, userId)),
+    db
+      .select({
+        id: dividends.id,
+        sourceRowHash: dividends.sourceRowHash,
+        symbol: instruments.symbol,
+        payDate: dividends.payDate,
+        kind: dividends.kind,
+        currency: dividends.currency,
+        netAmount: dividends.netAmount,
+        isStated: dividends.isStated,
+      })
+      .from(dividends)
+      .leftJoin(instruments, eq(dividends.instrumentId, instruments.id))
+      .where(eq(dividends.userId, userId)),
   ])
   return {
     // `numeric(24,8)` comes back as `250.00000000` while the parser's Decimal
@@ -202,7 +220,11 @@ async function existingRows(userId: string): Promise<{
         netAmountJpy: dec(row.netAmountJpy),
       }),
     })),
-    dividends: new Set(dividendRows.map((row) => row.h)),
+    dividends: dividendRows.map((row) => ({
+      ...row,
+      symbol: row.symbol ?? '',
+      netAmount: dec(row.netAmount).toFixed(),
+    })),
   }
 }
 
@@ -242,7 +264,7 @@ async function reattributeDividends(tx: Tx, userId: string): Promise<void> {
   // Whole groups: payments of one instrument on one day are shared out together.
   const groupOf = (row: (typeof stored)[number]) => `${row.instrument.id}|${row.payout.payDate}`
   const guessed = new Set(stored.filter((row) => !row.payout.attributionConfident).map(groupOf))
-  const rows = stored.filter((row) => guessed.has(groupOf(row)))
+  const rows = stored.filter((row) => !row.payout.isStated && guessed.has(groupOf(row)))
   if (rows.length === 0) return
 
   const history = await tradeHistory(tx, userId)
@@ -300,7 +322,7 @@ export async function previewImport(
    * as two new trades, where the commit inserts one and restates it.
    */
   pending: readonly StoredTrade[] = [],
-  carried: CarriedRows = { dividends: new Set(), cash: new Set(), snapshots: new Set() },
+  carried: CarriedRows = { dividends: new Map(), cash: new Set(), snapshots: new Set() },
 ): Promise<ImportPreview> {
   return Sentry.startSpan(
     { name: 'previewImport', op: 'import.preview', attributes: { bytes: bytes.length } },
@@ -322,9 +344,21 @@ export async function previewImport(
       const plan = planImport(
         parsed,
         [...existing.trades.filter((row) => !pendingIds.has(row.id)), ...pending],
-        new Set([...existing.dividends, ...carried.dividends]),
+        [...existing.dividends.filter((row) => !carried.dividends.has(row.id)), ...carried.dividends.values()],
       )
-      for (const payout of plan.newDividends) carried.dividends.add(payout.sourceRowHash)
+      const carry = (id: string, payout: NormalizedDividend) =>
+        carried.dividends.set(id, {
+          id,
+          sourceRowHash: payout.sourceRowHash,
+          symbol: payout.symbol,
+          payDate: payout.payDate,
+          kind: payout.kind,
+          currency: payout.currency,
+          netAmount: payout.netAmount.toFixed(),
+          isStated: payout.stated !== undefined,
+        })
+      for (const payout of plan.newDividends) carry(idFor('dividend', userId, payout.sourceRowHash), payout)
+      for (const { id, payout } of plan.restatedDividends) carry(id, payout)
       const fresh = await newStatementRows(userId, parsed, carried)
 
       span.setAttribute('newTrades', plan.newTrades.length)
@@ -356,6 +390,8 @@ export interface ImportResult {
    */
   tradesRestated: number
   dividendsInserted: number
+  /** Payouts already stored, now with Rakuten's own figures. */
+  dividendsRestated: number
   snapshotsInserted: number
   cashInserted: number
   duplicatesSkipped: number
@@ -598,8 +634,14 @@ export async function commitImport(
 
     // Attribution needs every trade, not just this file's, to resolve which
     // account held the units on the pay date.
-    if (plan.newDividends.length) {
-      const attributed = attributeDividends(plan.newDividends, await tradeHistory(tx, userId))
+    if (plan.newDividends.length || plan.restatedDividends.length) {
+      const history = await tradeHistory(tx, userId)
+      const added = attributeDividends(plan.newDividends, history)
+      const restated = plan.restatedDividends.map(({ id, payout }) => ({
+        id,
+        payout: attributeDividends([payout], history)[0]!,
+      }))
+      const attributed = [...added, ...restated.map((row) => row.payout)]
 
       // A payout can name something no trade has — a dollar MMF — and
       // `instrument_id` is a foreign key, so without its own row that one payout
@@ -621,10 +663,21 @@ export async function commitImport(
         )
         .onConflictDoNothing()
 
-      await tx
-        .insert(dividends)
-        .values(attributed.map((payout) => toDividendRow(userId, payout)))
-        .onConflictDoNothing()
+      if (added.length) {
+        await tx
+          .insert(dividends)
+          .values(added.map((payout) => toDividendRow(userId, payout)))
+          .onConflictDoNothing()
+      }
+      for (const { id, payout } of restated) {
+        // The row takes the list's hash too, so the list matches it from now on;
+        // the statement still does, by amount.
+        const { id: _own, userId: _owner, ...figures } = toDividendRow(userId, payout)
+        await tx
+          .update(dividends)
+          .set(figures)
+          .where(and(eq(dividends.userId, userId), eq(dividends.id, id)))
+      }
     }
 
     if (parsed.snapshots.length) {
@@ -657,6 +710,7 @@ export async function commitImport(
       tradesRestated:
         plan.restatedTrades.length + plan.settledTrades.length + plan.supersededTrades.length,
       dividendsInserted: plan.newDividends.length,
+      dividendsRestated: plan.restatedDividends.length,
       snapshotsInserted: parsed.snapshots.length,
       cashInserted: parsed.cashMovements.length,
       duplicatesSkipped: plan.duplicateTrades + plan.duplicateDividends,

@@ -60,6 +60,14 @@
  * soft-deleted, so the intraday export cannot bring them back. The reverse
  * holds too: an intraday export arriving after the settled one adds nothing
  * to a day already stored as settled.
+ *
+ * ## Dividends from two files
+ *
+ * The monthly statement and the dividend list both name a payout, and the
+ * statement leaves its gross, tax and account to be worked out. So the list
+ * *updates* a payout a statement stored, and a statement arriving after the list
+ * adds nothing. They share no key: one has a display name, the other a code. They
+ * are paired on date, currency and the amount received, one for one.
  */
 import type {
   AccountType,
@@ -87,11 +95,14 @@ import { detectFormat } from './tradeHistory'
  * sort is stable, so files of the same kind keep their original order.
  */
 export function orderFilesForImport<T extends { bytes: Uint8Array }>(files: T[]): T[] {
-  const isStatement = (f: T) => detectFormat(decodeShiftJis(f.bytes)) === 'TORIZAN'
+  const rankOf = (f: T) => {
+    const format = detectFormat(decodeShiftJis(f.bytes))
+    return format === 'DIVIDENDS' ? 2 : format === 'TORIZAN' ? 1 : 0
+  }
   return files
     // Original index carried alongside so the sort is stable: files of equal
     // rank keep the order the user chose them in.
-    .map((file, chosenOrder) => ({ file, chosenOrder, rank: isStatement(file) ? 1 : 0 }))
+    .map((file, chosenOrder) => ({ file, chosenOrder, rank: rankOf(file) }))
     .sort((left, right) =>
       left.rank !== right.rank ? left.rank - right.rank : left.chosenOrder - right.chosenOrder,
     )
@@ -167,10 +178,31 @@ export interface SettledTrade {
   trade: NormalizedTrade
 }
 
+/** A stored payout, as the planner needs to see it. */
+export interface StoredDividend {
+  id: string
+  sourceRowHash: string
+  symbol: string
+  payDate: string
+  kind: NormalizedDividend['kind']
+  currency: NormalizedDividend['currency']
+  /** Canonical `Decimal` notation. */
+  netAmount: string
+  isStated: boolean
+}
+
+/** A payout a statement stored, which the dividend list gives in full. */
+export interface RestatedDividend {
+  id: string
+  payout: NormalizedDividend
+}
+
 export interface ImportPlan {
   /** Rows not already stored — these would be inserted. */
   newTrades: NormalizedTrade[]
   newDividends: NormalizedDividend[]
+  /** Stored payouts the file states in full — updated, not inserted. */
+  restatedDividends: RestatedDividend[]
   /** Stored rows the file re-dates — these would be updated, not inserted. */
   restatedTrades: RestatedTrade[]
   /** Stored rows the file settles or re-rates — updated with its figures. */
@@ -218,13 +250,13 @@ const rewritable = (row: StoredTrade) => row.origin === 'IMPORT' && !row.isEdite
 /**
  * Compare a parse result against what is already stored.
  *
- * `stored` / `existingDividendHashes` come from the DB, so this mirrors exactly
+ * `stored` / `storedDividends` come from the DB, so this mirrors exactly
  * what the database would accept — the preview cannot disagree with the commit.
  */
 export function planImport(
   parsed: ParseResult,
   stored: readonly StoredTrade[],
-  existingDividendHashes: ReadonlySet<string> = new Set(),
+  storedDividends: readonly StoredDividend[] = [],
 ): ImportPlan {
   const storedByHash = new Map(stored.map((row) => [row.sourceRowHash, row]))
   const seenTrades = new Set(storedByHash.keys())
@@ -327,7 +359,31 @@ export function planImport(
   duplicateTrades += newTrades.filter(lateIntraday).length
   const inserted = newTrades.filter((trade) => !lateIntraday(trade))
 
-  const seenDividends = new Set(existingDividendHashes)
+  const seenDividends = new Set(storedDividends.map((row) => row.sourceRowHash))
+  const restatedDividends: RestatedDividend[] = []
+  const payoutKey = (row: { payDate: string; kind: string; currency: string }, net: string) =>
+    [row.payDate, row.kind, row.currency, net].join('\0')
+  const fileHashes = new Set(parsed.dividends.map((payout) => payout.sourceRowHash))
+  const unpaired = new Map<string, StoredDividend[]>()
+  for (const row of storedDividends) {
+    // A row this file holds itself is matched by its hash.
+    if (fileHashes.has(row.sourceRowHash)) continue
+    const key = payoutKey(row, row.netAmount)
+    unpaired.set(key, [...(unpaired.get(key) ?? []), row])
+  }
+  const traded = new Set(stored.map((row) => row.symbol))
+  /** The same payout as the other kind of file stored it, taken out of the running. */
+  const counterpart = (payout: NormalizedDividend): StoredDividend | null => {
+    const bucket = unpaired.get(payoutKey(payout, payout.netAmount.toFixed())) ?? []
+    const others = bucket.filter((row) => row.isStated !== (payout.stated !== undefined))
+    const match =
+      others.find((row) => row.symbol === payout.symbol) ??
+      // A name no trade uses says nothing about which instrument it is; two
+      // traded ones that differ are two payouts.
+      others.find((row) => !traded.has(row.symbol) || !traded.has(payout.symbol))
+    if (match) bucket.splice(bucket.indexOf(match), 1)
+    return match ?? null
+  }
   const newDividends: NormalizedDividend[] = []
   let duplicateDividends = 0
 
@@ -337,12 +393,16 @@ export function planImport(
       continue
     }
     seenDividends.add(payout.sourceRowHash)
-    newDividends.push(payout)
+    const other = counterpart(payout)
+    if (other && payout.stated) restatedDividends.push({ id: other.id, payout })
+    else if (other) duplicateDividends++
+    else newDividends.push(payout)
   }
 
   return {
     newTrades: inserted,
     newDividends,
+    restatedDividends,
     restatedTrades,
     settledTrades,
     supersededTrades,
@@ -358,6 +418,8 @@ export function describePlan(plan: ImportPlan): string {
     `${plan.newTrades.length} new trade${plan.newTrades.length === 1 ? '' : 's'}`,
   ]
   if (plan.newDividends.length) parts.push(`${plan.newDividends.length} new dividends`)
+  if (plan.restatedDividends.length)
+    parts.push(`${plan.restatedDividends.length} dividends given Rakuten's own figures`)
   const restated = plan.restatedTrades.filter((row) => !row.isDeleted).length
   if (restated) parts.push(`${restated} restated by the broker`)
   if (plan.settledTrades.length) parts.push(`${plan.settledTrades.length} now settled`)

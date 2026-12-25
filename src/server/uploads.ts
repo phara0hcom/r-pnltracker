@@ -150,7 +150,7 @@ export const previewFiles = createServerFn({ method: 'POST' })
     // next one, keyed by row id.
     const pending = new Map<string, StoredTrade>()
     // The same for a statement's rows, which only ever arrive once.
-    const carried: CarriedRows = { dividends: new Set(), cash: new Set(), snapshots: new Set() }
+    const carried: CarriedRows = { dividends: new Map(), cash: new Set(), snapshots: new Set() }
     // Stored rows a settled export regroups away, which the commit deletes.
     const removed = new Set<string>()
     const asStored = (id: string, trade: NormalizedTrade): StoredTrade => ({
@@ -211,6 +211,7 @@ export const previewFiles = createServerFn({ method: 'POST' })
         restated:
           shown.length +
           preview.plan.settledTrades.length +
+          preview.plan.restatedDividends.length +
           preview.plan.supersededTrades.length,
         duplicates:
           preview.plan.duplicateTrades +
@@ -259,7 +260,7 @@ export const previewFiles = createServerFn({ method: 'POST' })
 export interface CommitSummary {
   filename: string
   tradesInserted: number
-  tradesRestated: number
+  restated: number
   dividendsInserted: number
   snapshotsInserted: number
   duplicatesSkipped: number
@@ -316,7 +317,7 @@ export const commitFiles = createServerFn({ method: 'POST' })
       out.push({
         filename: file.filename,
         tradesInserted: result.tradesInserted,
-        tradesRestated: result.tradesRestated,
+        restated: result.tradesRestated + result.dividendsRestated,
         dividendsInserted: result.dividendsInserted,
         snapshotsInserted: result.snapshotsInserted,
         duplicatesSkipped: result.duplicatesSkipped,

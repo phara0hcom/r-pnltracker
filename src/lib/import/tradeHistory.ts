@@ -36,8 +36,8 @@ import {
   toYen,
 } from './util'
 
-/** Which of the five formats a file is, decided from its header row. */
-export type RakutenFormat = 'JP' | 'US' | 'INVST' | 'TORIZAN' | 'TORIHOU' | 'GAIKABU'
+/** Which of the six formats a file is, decided from its header row. */
+export type RakutenFormat = 'JP' | 'US' | 'INVST' | 'TORIZAN' | 'DIVIDENDS' | 'TORIHOU' | 'GAIKABU'
 
 export function detectFormat(text: string): RakutenFormat | null {
   const head = text.slice(0, 4000)
@@ -47,6 +47,8 @@ export function detectFormat(text: string): RakutenFormat | null {
   if (head.includes('国内株式(現物取引)')) return 'TORIHOU'
   // Trade history files lead with their column header.
   const first = head.split(/\r?\n/, 1)[0] ?? ''
+  // A title line, under a name Rakuten has already changed once.
+  if (/配当.*一覧/.test(first)) return 'DIVIDENDS'
   if (first.includes('ティッカー')) return 'US'
   if (first.includes('銘柄コード')) return 'JP'
   if (first.includes('ファンド名')) return 'INVST'
@@ -394,6 +396,7 @@ export function parseTradeHistory(text: string, sourceFile: string): ParseResult
     // Statement formats are parsed elsewhere; naming them keeps this switch
     // exhaustive so a new format cannot be added without a decision here.
     case 'TORIZAN':
+    case 'DIVIDENDS':
     case 'TORIHOU':
     case 'GAIKABU':
     case null:
