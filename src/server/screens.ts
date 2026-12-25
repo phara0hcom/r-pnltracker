@@ -419,6 +419,8 @@ export interface DividendRow {
   localTax: string
   /** Withheld by the country it was paid from. */
   foreignTax: string
+  /** All three taxes, summed here so the screen only prints it. */
+  totalTax: string
   netAmount: string
   /** The same in yen, which totals add; null for a dollar payout with no rate yet. */
   yen: { gross: string; incomeTax: string; localTax: string; foreignTax: string; net: string } | null
@@ -528,6 +530,7 @@ export const getDividends = createServerFn({ method: 'GET' })
         incomeTax: ZERO.add(payout.incomeTax).toFixed(places),
         localTax: ZERO.add(payout.localTax).toFixed(places),
         foreignTax: foreignTaxOf(attributed).toFixed(places),
+        totalTax: ZERO.add(payout.incomeTax).add(payout.localTax).add(foreignTaxOf(attributed)).toFixed(places),
         netAmount,
         yen: inYen && {
           gross: inYen.gross.toFixed(0),
