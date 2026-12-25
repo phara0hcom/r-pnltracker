@@ -59,7 +59,7 @@ function paid(row: DividendRow, figure: Figure): string {
 
 /** SP "recent payments" row — a two-column list replacing a table row. */
 function RecentPaymentRow({ row }: { row: DividendRow }) {
-  const tax = Number(row.incomeTax) + Number(row.localTax) + Number(row.foreignTax)
+  const untaxed = Number(row.totalTax) === 0 && !row.isTaxable
 
   return (
     <div className={styles.recentRow}>
@@ -73,7 +73,7 @@ function RecentPaymentRow({ row }: { row: DividendRow }) {
       <span className={styles.recentAmounts}>
         <span className={styles.recentNet}>{paid(row, 'net')}</span>
         <span className={styles.recentSub}>
-          {tax === 0 && !row.isTaxable ? `${paid(row, 'gross')} gross · tax-free` : `${paid(row, 'gross')} − ${money(tax, row.currency)}`}
+          {untaxed ? `${paid(row, 'gross')} gross · tax-free` : `${paid(row, 'gross')} − ${money(row.totalTax, row.currency)}`}
         </span>
       </span>
     </div>
