@@ -12,7 +12,7 @@
  */
 import * as Sentry from '@sentry/tanstackstart-react'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
-import { createStatementResolver } from '../lib/domain/instruments'
+import { canonicalSymbol, createStatementResolver, fundAliases } from '../lib/domain/instruments'
 import { emptyParseResult, type NormalizedDividend, type ParseResult } from '../lib/domain/types'
 import { decodeShiftJis } from '../lib/import/decode'
 import { parseDividendList } from '../lib/import/dividendList'
@@ -46,7 +46,9 @@ import {
   dividends,
   importBatches,
   instruments,
+  journalEntries,
   positionSnapshots,
+  priceOverrides,
   trades,
 } from './schema'
 import { db } from './index'
@@ -199,7 +201,8 @@ async function existingRows(userId: string): Promise<{
     trades: tradeRows.map((row) => ({
       id: row.id,
       sourceRowHash: row.sourceRowHash,
-      symbol: row.symbol,
+      // As `foldRenamedFunds` will leave it, so the preview plans what the commit does.
+      symbol: canonicalSymbol(row.symbol),
       accountType: row.accountType,
       side: row.side,
       quantity: dec(row.quantity).toFixed(),
@@ -222,13 +225,52 @@ async function existingRows(userId: string): Promise<{
     })),
     dividends: dividendRows.map((row) => ({
       ...row,
-      symbol: row.symbol ?? '',
+      symbol: canonicalSymbol(row.symbol ?? ''),
       netAmount: dec(row.netAmount).toFixed(),
     })),
   }
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * Moves what is stored under a fund's old name onto the name it goes by now.
+ *
+ * The parsers apply `fundAliases` to every file they read, but a row stored
+ * before its alias was written keeps the name it came with. The next export then
+ * files new trades under the other name and the pool splits: the dollar MMF, in
+ * December 2026, held 907,316 口 under one and had sold them all under the other.
+ *
+ * Done here because only an import can bring the second name in. The old
+ * instrument row stays, empty: nothing lists instruments by themselves.
+ */
+async function foldRenamedFunds(tx: Tx, userId: string): Promise<void> {
+  const renamed = await tx
+    .select()
+    .from(instruments)
+    .where(inArray(instruments.symbol, Object.keys(fundAliases)))
+
+  for (const old of renamed) {
+    const current = toInstrumentRow({ ...old, symbol: canonicalSymbol(old.symbol) })
+    await tx.insert(instruments).values(current).onConflictDoNothing()
+
+    for (const table of [trades, dividends, positionSnapshots, journalEntries]) {
+      await tx
+        .update(table)
+        .set({ instrumentId: current.id })
+        .where(and(eq(table.userId, userId), eq(table.instrumentId, old.id)))
+    }
+
+    // One manual price per instrument: one already typed under the new name stands.
+    const [price] = await tx
+      .delete(priceOverrides)
+      .where(and(eq(priceOverrides.userId, userId), eq(priceOverrides.instrumentId, old.id)))
+      .returning()
+    if (price) {
+      await tx.insert(priceOverrides).values({ ...price, instrumentId: current.id }).onConflictDoNothing()
+    }
+  }
+}
 
 /** Every stored trade, as the attribution of a dividend needs them. */
 async function tradeHistory(tx: Tx, userId: string) {
@@ -452,6 +494,8 @@ export async function commitImport(
       rowsSkipped: plan.duplicateTrades + plan.duplicateDividends,
       errors: plan.errors.map((error) => ({ line: error.line, message: error.message })),
     })
+
+    await foldRenamedFunds(tx, userId)
 
     // Instruments first — the trades reference them. The trade history carries
     // full metadata, so it overwrites what a dividend's name alone gave a row.

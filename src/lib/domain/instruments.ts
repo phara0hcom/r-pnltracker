@@ -15,12 +15,15 @@
  *   671,899 口 exactly equals 637,741 口 held under the new name plus 34,158 口
  *   held under the old one. Treated as separate instruments, that redemption
  *   oversells by 34,158 口 and the leftover position is stranded forever.
+ *
+ * Adding one is enough: rows already stored under the historic name are moved
+ * by the next import (`foldRenamedFunds`).
  */
 const FUND_ALIASES: Readonly<Record<string, string>> = {
   '楽天・日経225インデックス・ファンド(楽天・日経225)':
     '楽天・プラス・日経225インデックス・ファンド(楽天・プラス・日経225)',
-  // Not renamed: the dividend list spells out what the monthly statement
-  // shortens, and no trade history lists it to give a third form.
+  // Not renamed: the trade history and the dividend list spell out what the
+  // monthly statement shortens.
   'ノーザン・トラスト・米ドル・リクイディティ・ファンド(楽天・米ドルMMF)': '楽天米ドルMMF',
 }
 

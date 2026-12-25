@@ -280,6 +280,10 @@ fills (8729 on 2026-09-15: 1,000 + 800 + 2,600 intraday, 1,800 + 2,600 settled);
 lists a day's fills as settled, stored fills of that day still unsettled that it no longer
 lists are `supersededTrades`, soft-deleted. Until this, 34 JP rows sat at ¥0 commission.
 
+**A fund has no code, so its name is its identity**, folded by `fundAliases` as a file is parsed. An alias
+does not reach rows already stored, so each commit first moves them (`foldRenamedFunds`); without it the
+dollar MMF split into two pools, one holding 907,316 口 the other had sold.
+
 **Every imported CSV is kept** (`import_files`), byte for byte, until the owner deletes it on the
 Import page; an old export with nothing new in it can be uploaded just to be kept. Downloading one
 is a POST, because the service worker saves GETs. A statement's holdings never create an instrument:

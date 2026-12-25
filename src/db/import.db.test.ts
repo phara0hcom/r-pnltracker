@@ -628,3 +628,65 @@ describe.skipIf(!containerAvailable)('a dividend list over a statement', () => {
     expect(fetchUsdTtb).not.toHaveBeenCalled()
   })
 })
+
+describe.skipIf(!containerAvailable)('a fund stored before its name was folded', () => {
+  const LONG = 'ノーザン・トラスト・米ドル・リクイディティ・ファンド(楽天・米ドルMMF)'
+  const SHORT = '楽天米ドルMMF'
+  const BUY = `"2026/12/1","2026/12/2","${LONG}","累積投資","特定","買付","","903,605","0.01","0.00","160.62","9,036.05","1,445,496","米ドル"`
+  const SOLD = `"2026/12/7","2026/12/8","${LONG}","累積投資","特定","解約","","903,605","0.01","0.00","159.81","9,040.10","1,444,698","米ドル"`
+  const funds = (...rows: string[]) =>
+    Uint8Array.from(
+      iconv.encode(
+        [
+          '約定日,受渡日,ファンド名,分配金,口座,取引,買付方法,数量［口］,単価,経費,為替レート,受付金額[現地通貨],受渡金額/(ポイント利用)[円],決済通貨',
+          ...rows,
+        ].join('\r\n'),
+        'Shift_JIS',
+      ),
+    )
+
+  /** The buy as an import before the alias left it: under the long name. */
+  async function storeUnderLongName() {
+    await imports!.commitImport(USER, 'tradehistory(INVST)_20261205.csv', funds(BUY))
+    await sql!.query('update instruments set symbol = $1 where symbol = $2', [LONG, SHORT])
+    // The id is made from the symbol, so it has to be the long name's too.
+    await sql!.query(
+      `insert into instruments (id, symbol, name, asset_class, currency)
+         select 'long-name', symbol || '-', name, asset_class, currency from instruments`,
+    )
+    await sql!.query(`update trades set instrument_id = 'long-name'`)
+    await sql!.query('delete from instruments where symbol = $1', [LONG])
+    await sql!.query(`update instruments set symbol = $1 where id = 'long-name'`, [LONG])
+  }
+
+  it('is one pool again once the next export arrives', async () => {
+    await storeUnderLongName()
+    await sql!.query(
+      `insert into price_overrides (user_id, instrument_id, price, currency) values ($1, 'long-name', 1.6, 'JPY')`,
+      [USER],
+    )
+    const next = funds(BUY, SOLD)
+    expect((await imports!.previewImport(USER, 'tradehistory(INVST)_20261225.csv', next)).plan).toMatchObject({
+      newTrades: [{ side: 'REDEEM' }],
+      duplicateTrades: 1,
+    })
+    await imports!.commitImport(USER, 'tradehistory(INVST)_20261225.csv', next)
+
+    const stored = (await tradesService!.listTrades(USER)).map((row) => row.trade)
+    expect(stored.map((trade) => trade.symbol)).toEqual([SHORT, SHORT])
+    const { positions, warnings } = runEngine(stored)
+    expect(positions).toEqual([])
+    expect(warnings).toEqual([])
+    const prices = await sql!.query(
+      'select i.symbol from price_overrides p join instruments i on i.id = p.instrument_id',
+    )
+    expect(prices.rows).toEqual([{ symbol: SHORT }])
+  })
+
+  it('leaves another user’s rows alone', async () => {
+    await storeUnderLongName()
+    await sql!.query(`insert into "user" (id, name, email) values ('other', 'o', 'o@example.com') on conflict do nothing`)
+    await imports!.commitImport('other', 'tradehistory(INVST)_20261225.csv', funds(SOLD))
+    expect((await tradesService!.listTrades(USER)).map((row) => row.trade.symbol)).toEqual([LONG])
+  })
+})
