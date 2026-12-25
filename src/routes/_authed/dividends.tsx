@@ -41,9 +41,15 @@ const TABS = [
   { id: 'payments' as const, label: 'Payments' },
 ]
 
-type Figure = 'gross' | 'incomeTax' | 'localTax' | 'net'
+type Figure = 'gross' | 'incomeTax' | 'localTax' | 'foreignTax' | 'net'
 
-const NATIVE = { gross: 'grossAmount', incomeTax: 'incomeTax', localTax: 'localTax', net: 'netAmount' } as const
+const NATIVE = {
+  gross: 'grossAmount',
+  incomeTax: 'incomeTax',
+  localTax: 'localTax',
+  foreignTax: 'foreignTax',
+  net: 'netAmount',
+} as const
 
 /** A payment's figure as paid, with the yen it counts as in brackets if that was dollars. */
 function paid(row: DividendRow, figure: Figure): string {
@@ -53,7 +59,7 @@ function paid(row: DividendRow, figure: Figure): string {
 
 /** SP "recent payments" row — a two-column list replacing a table row. */
 function RecentPaymentRow({ row }: { row: DividendRow }) {
-  const tax = Number(row.incomeTax) + Number(row.localTax)
+  const tax = Number(row.incomeTax) + Number(row.localTax) + Number(row.foreignTax)
 
   return (
     <div className={styles.recentRow}>
@@ -67,7 +73,7 @@ function RecentPaymentRow({ row }: { row: DividendRow }) {
       <span className={styles.recentAmounts}>
         <span className={styles.recentNet}>{paid(row, 'net')}</span>
         <span className={styles.recentSub}>
-          {!row.isTaxable ? `${paid(row, 'gross')} gross · tax-free` : `${paid(row, 'gross')} − ${money(tax, row.currency)}`}
+          {tax === 0 && !row.isTaxable ? `${paid(row, 'gross')} gross · tax-free` : `${paid(row, 'gross')} − ${money(tax, row.currency)}`}
         </span>
       </span>
     </div>
@@ -98,6 +104,7 @@ type PayoutKey =
   | 'gross'
   | 'incomeTax'
   | 'localTax'
+  | 'foreignTax'
   | 'net'
   | 'reinvested'
 
@@ -143,6 +150,13 @@ const PAYOUT_COLUMNS: PayoutColumn[] = [
     numeric: true,
     className: 'dim',
     cell: (row) => (Number(row.localTax) === 0 ? '—' : paid(row, 'localTax')),
+  },
+  {
+    key: 'foreignTax',
+    label: 'Foreign tax',
+    numeric: true,
+    className: 'dim',
+    cell: (row) => (Number(row.foreignTax) === 0 ? '—' : paid(row, 'foreignTax')),
   },
   {
     key: 'net',
@@ -219,7 +233,7 @@ function Dividends() {
       <StripCell
         label="Withheld"
         value={yen(totals.tax)}
-        hint={Number(totals.tax) === 0 ? 'nothing withheld' : '20.315% on 特定 only'}
+        hint={Number(totals.tax) === 0 ? 'nothing withheld' : '20.315% on 特定, plus any foreign tax'}
       />
       <StripCell
         label="Tax-free"
@@ -275,7 +289,7 @@ function Dividends() {
   const allPaymentsSection = (
     <Section
       title="All payments"
-      description="Gross is reconstructed from the credited amount — Rakuten's statement reports only what it paid out, never the pre-tax figure."
+      description="Rakuten's own figures where the 配当金・分配金・利金 list was imported. A statement gives only the amount credited, so gross and tax are worked out from it."
       actions={
         <ColumnMenu
           columns={PAYOUT_COLUMNS}
@@ -299,8 +313,8 @@ function Dividends() {
           </tr>
         </thead>
         <tbody>
-          {data.rows.map((row) => (
-            <tr key={`${row.payDate}-${row.symbol}-${row.accountType}-${row.netAmount}`}>
+          {data.rows.map((row, index) => (
+            <tr key={`${row.payDate}-${row.symbol}-${row.accountType}-${row.netAmount}-${String(index)}`}>
               {shown.map((column) => (
                 <td
                   key={column.key}
@@ -315,12 +329,12 @@ function Dividends() {
         </tbody>
       </Table>
 
-      {data.rows.some((row) => row.currency === 'USD') ? (
+      {data.rows.some((row) => row.currency === 'USD' && !row.isStated) ? (
         <p className={styles.note}>
-          Payments in dollars show their yen in brackets, at MUFG&apos;s TTB for the pay date — or
-          the last business day before it. Tax is worked out in yen at that rate. Rakuten&apos;s own
-          rate is in no export, so its figure can differ slightly. A payment without a yen figure
-          has no rate yet: Refresh prices in Settings tries again.
+          Some dollar payments came from a monthly statement, which gives no exchange rate. Their
+          yen is worked out at MUFG&apos;s TTB for the pay date and can differ slightly from
+          Rakuten&apos;s: import the 配当金・分配金・利金 list for the exact figures. A payment without
+          a yen figure has no rate yet: Refresh prices in Settings tries again.
         </p>
       ) : null}
 
@@ -336,8 +350,8 @@ function Dividends() {
       {us.tickerCount > 0 && !hasUsShareIncome ? (
         <p className={styles.gap}>
           <strong>No US share dividends are recorded</strong>, across {us.tickerCount} US tickers.
-          Rakuten reports them in a separate 外国株式配当金計算書, which cannot be imported yet, so any
-          that were paid are missing here.{' '}
+          They come only from the 配当金・分配金・利金 list, so any that were paid are missing here
+          until that is imported.{' '}
           {us.quarterSpanning.length > 0 ? (
             <>
               Most likely to have paid one:{' '}
@@ -367,7 +381,7 @@ function Dividends() {
         meta={
           isMobile
             ? `${String(totals.count)} payment${totals.count === 1 ? '' : 's'} · ${yen(totals.gross)} gross`
-            : `${String(totals.count)} payment${totals.count === 1 ? '' : 's'} · ${yen(totals.gross)} gross · from 取引残高報告書 statements`
+            : `${String(totals.count)} payment${totals.count === 1 ? '' : 's'} · ${yen(totals.gross)} gross`
         }
         filter={<AccountFilterControl value={account} onChange={setAccount} />}
       />
@@ -388,7 +402,7 @@ function Dividends() {
 
       {data.rows.length === 0 ? (
         <Empty>
-          {account === 'ALL' ? 'No dividends recorded.' : `No dividends in ${account === 'NISA' ? 'NISA' : '特定'}.`} They come from 取引残高報告書 statements — the trade history
+          {account === 'ALL' ? 'No dividends recorded.' : `No dividends in ${account === 'NISA' ? 'NISA' : '特定'}.`} They come from the 配当金・分配金・利金 list — the trade history
           exports do not contain them.
         </Empty>
       ) : isMobile ? (
@@ -400,7 +414,7 @@ function Dividends() {
               <dl className={styles.spStrip}>
                 {[
                   { label: 'Gross received', value: yen(totals.gross), hint: `${totals.count} payments` },
-                  { label: 'Withheld', value: yen(totals.tax), hint: Number(totals.tax) === 0 ? 'nothing withheld' : '20.315% on 特定 only' },
+                  { label: 'Withheld', value: yen(totals.tax), hint: Number(totals.tax) === 0 ? 'nothing withheld' : '20.315% on 特定, plus any foreign tax' },
                   { label: 'Tax-free', value: taxFreeShare == null ? '—' : `${(taxFreeShare * 100).toFixed(1)}%`, hint: `${yen(totals.taxFreeGross)} paid into NISA`, tone: 'profit' as const },
                   { label: 'Reinvested', value: yen(highlights.reinvestedJpy), hint: `${qty(highlights.reinvestedUnits)} 口 added` },
                   { label: 'Largest payment', value: highlights.largest ? yen(highlights.largest.yen?.gross) : '—', hint: highlights.largest ? `${highlights.largest.symbol} · ${monthYear(highlights.largest.payDate)}` : undefined },
@@ -428,8 +442,8 @@ function Dividends() {
               </div>
               {us.tickerCount > 0 && !hasUsShareIncome ? (
                 <p className={styles.spNote}>
-                  No US share dividends are recorded across {us.tickerCount} US tickers — Rakuten
-                  reports them in a separate 外国株式配当金計算書, which cannot be imported yet.
+                  No US share dividends are recorded across {us.tickerCount} US tickers. They come
+                  only from the 配当金・分配金・利金 list: see Import.
                 </p>
               ) : null}
             </>

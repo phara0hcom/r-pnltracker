@@ -141,13 +141,13 @@ openssl rand -base64 32
 
 </details>
 
-## 5. 📄 US dividend data — not importable yet
+## 5. 📄 US dividend data
 
-The monthly 取引残高報告書 carries Japanese dividends, fund distributions and any payout in its dollar ledger, such as a dollar MMF's. US **share** dividends are reported separately:
+US **share** dividends are not in the monthly 取引残高報告書. They come from the dividend list:
 
-> 楽天証券 → マイメニュー → 電子交付書面 → **外国株式配当金計算書**
+> 楽天証券 → マイメニュー → **配当金・分配金・利金** → change the period → CSVで保存
 
-The app has no parser for that document, so do not upload it. Until it does, US share dividends are missing from the totals. Everything else works.
+Upload `dividendlist_*.csv` on the Import page like any other file.
 
 ---
 

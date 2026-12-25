@@ -78,6 +78,13 @@
       "when": 1798148801658,
       "tag": "0010_import_files",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798156842815,
+      "tag": "0011_stated_dividends",
+      "breakpoints": true
     }
   ]
 }

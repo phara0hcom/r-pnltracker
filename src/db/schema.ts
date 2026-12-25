@@ -282,6 +282,10 @@ export const dividends = pgTable(
     fxRate: money('fx_rate'),
     incomeTaxJpy: money('income_tax_jpy'),
     localTaxJpy: money('local_tax_jpy'),
+    /** 外国税額, always in yen; null when the source did not say. */
+    foreignTaxJpy: money('foreign_tax_jpy'),
+    /** From the dividend list: every figure here is Rakuten's own, none worked out. */
+    isStated: boolean('is_stated').notNull().default(false),
 
     isTaxable: boolean('is_taxable').notNull(),
     /** False when the account was inferred (paid after the position closed). */

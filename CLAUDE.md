@@ -234,20 +234,25 @@ that would survive an end-state comparison fails here at the month it starts.
 
 ## Import pipeline
 
-`detectFormat` classifies by header row into five formats, and they are **not** interchangeable:
+`detectFormat` classifies by header row into six formats, and they are **not** interchangeable:
 
 - `JP` / `US` / `INVST` — the `tradehistory` exports. **The only source of trades.**
-- `TORIZAN` — 取引残高報告書. The only source of dividends, plus position snapshots and cash.
+- `DIVIDENDS` — the 配当金・分配金・利金 list, `dividendlist_*.csv` (マイメニュー → 配当金・分配金・利金). Every payout with
+  Rakuten's own account, gross, tax and rate, US shares included; the only source of those.
+- `TORIZAN` — 取引残高報告書. Position snapshots and cash, plus the net of most dividends.
 - `TORIHOU` / `GAIKABU` — daily statements. **Deliberately rejected**; they duplicate the trade
   history. Uploading one yields 0 trades and an explanatory error.
 
 The 取引残高報告書 comes from 楽天証券 → マイメニュー → 取引報告書等（電子書面）, with
 書面の種類 set to **取引残高報告書** — one CSV per month, not the PDF. The other kinds on
 that menu are not imported: 特定口座年間取引報告書 is the yearly tax summary, and
-外国株式 [配当金・還付金]のお知らせ is the US dividend notice. The separate 配当・分配金一覧
-export (`dividendlist_*.csv`) is easy to mistake for the dividend source and fails as
-"Unrecognised file" — it has no parser, though it carries what the 取引残高報告書 does not:
-gross amounts, both withholdings, the account, and US dividends.
+外国株式 [配当金・還付金]のお知らせ is the US dividend notice.
+
+**A payout can arrive from both the dividend list and a statement**, which share no key.
+`planImport` pairs them on pay date, kind, currency and net amount: the list updates the
+statement's row in place (`is_stated`), and a statement arriving later adds nothing. A stated row
+is never attributed or given a rate again. 外国税額 is `foreign_tax_jpy`, always yen, and is taken in
+NISA too, so a net is gross less all three taxes.
 
 Dedupe is `sourceRowHash`, unique per `(userId, sourceRowHash)`. The hash includes a **per-file
 occurrence ordinal** because one order is often filled as several byte-identical executions —

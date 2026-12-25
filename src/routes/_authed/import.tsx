@@ -242,7 +242,7 @@ function Import() {
     <>
       <PageHeader
         title="Import"
-        meta="Rakuten tradehistory (JP / US / INVST) and 取引残高報告書 CSVs. Re-importing is safe — duplicates are skipped."
+        meta="Trades, dividends and monthly statements from Rakuten, as CSV. Re-importing is safe — duplicates are skipped."
       />
 
       {/* Drag-and-drop is an enhancement; the file input inside is the real,
@@ -392,7 +392,8 @@ function Import() {
               trade settles, a Japanese fill gains its commission and settled amount, a US fill
               its settled FX rate — and is re-dated from its US day to the JST one — and a day
               Rakuten regroups replaces the part-fills an earlier export listed. They update the
-              trades already held rather than being added again.
+              trades already held rather than being added again. A dividend first read from a monthly
+              statement takes the exact figures of the dividend list.
             </p>
           ) : null}
 
@@ -575,7 +576,7 @@ function Import() {
                 <tr key={result.filename}>
                   <td>{result.filename}</td>
                   <td data-numeric>{result.tradesInserted}</td>
-                  <td data-numeric>{result.tradesRestated}</td>
+                  <td data-numeric>{result.restated}</td>
                   <td data-numeric>{result.dividendsInserted}</td>
                   <td data-numeric>{result.snapshotsInserted}</td>
                   <td data-numeric className={styles.dim}>{result.duplicatesSkipped}</td>

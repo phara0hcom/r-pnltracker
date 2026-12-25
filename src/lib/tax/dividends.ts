@@ -46,6 +46,10 @@ export interface AttributedDividend extends NormalizedDividend {
   fxRate?: Decimal | null
   incomeTaxJpy?: Decimal | null
   localTaxJpy?: Decimal | null
+  /** Tax withheld abroad, in yen. Null when the source does not say. */
+  foreignTaxJpy?: Decimal | null
+  /** The figures are Rakuten's own, not worked out here. */
+  isStated?: boolean
   isTaxable: boolean
   /** False when the account was inferred: no holding was found, or it moved between accounts. */
   attributionConfident: boolean
@@ -100,16 +104,18 @@ export function grossUpDividend(
  * is never in the trade history, so its payouts always land here — and 配当金 is
  * a share's, whose market follows the ledger it was credited to.
  */
-export function payoutAssetClass(payout: Pick<NormalizedDividend, 'kind' | 'currency'>): AssetClass {
+export function payoutAssetClass(payout: Pick<NormalizedDividend, 'kind' | 'currency' | 'stated'>): AssetClass {
+  if (payout.stated) return payout.stated.assetClass
   if (payout.kind === 'DISTRIBUTION') return 'FUND'
   return payout.currency === 'USD' ? 'US_EQUITY' : 'JP_EQUITY'
 }
 
-/** A payout's four figures in yen. */
+/** A payout's figures in yen. */
 export interface YenPayout {
   gross: Decimal
   incomeTax: Decimal
   localTax: Decimal
+  foreignTax: Decimal
   net: Decimal
 }
 
@@ -140,9 +146,10 @@ export function withholdingInYen(
  * which must be left out rather than added as though $1 were ¥1.
  */
 export function yenOf(payout: AttributedDividend): YenPayout | null {
+  const foreignTax = payout.foreignTaxJpy ?? ZERO
   if (payout.currency === 'JPY') {
     const { grossAmount: gross, incomeTax, localTax, netAmount: net } = payout
-    return { gross, incomeTax, localTax, net }
+    return { gross, incomeTax, localTax, foreignTax, net }
   }
   const { fxRate, incomeTaxJpy, localTaxJpy } = payout
   if (!fxRate || !incomeTaxJpy || !localTaxJpy) return null
@@ -151,8 +158,15 @@ export function yenOf(payout: AttributedDividend): YenPayout | null {
     gross,
     incomeTax: incomeTaxJpy,
     localTax: localTaxJpy,
-    net: gross.sub(incomeTaxJpy).sub(localTaxJpy),
+    foreignTax,
+    net: gross.sub(incomeTaxJpy).sub(localTaxJpy).sub(foreignTax),
   }
+}
+
+/** Foreign tax in the payout's own currency: what the domestic taxes leave unexplained. */
+export function foreignTaxOf(payout: AttributedDividend): Decimal {
+  if (!payout.foreignTaxJpy?.gt(0)) return ZERO
+  return payout.grossAmount.sub(payout.incomeTax).sub(payout.localTax).sub(payout.netAmount)
 }
 
 /** Units held per account for one instrument, as of a date (settlement basis). */
@@ -228,14 +242,22 @@ export function attributeDividends(
   // One group per (instrument, pay date) — the payments that must be shared out
   // between accounts.
   const byInstrumentAndDate = new Map<string, NormalizedDividend[]>()
+  const attributed: AttributedDividend[] = []
+  const traded = new Set(trades.map((trade) => trade.symbol))
   for (const payout of dividends) {
+    if (payout.stated) {
+      const { assetClass, ...figures } = payout.stated
+      // A share comes with its code; a fund only with a name.
+      const symbol =
+        assetClass === 'FUND' && !traded.has(payout.symbol) ? (resolve(payout.name) ?? payout.symbol) : payout.symbol
+      attributed.push({ ...payout, ...figures, symbol, isStated: true, attributionConfident: true })
+      continue
+    }
     const key = `${payout.symbol}|${payout.payDate}`
     const existing = byInstrumentAndDate.get(key)
     if (existing) existing.push(payout)
     else byInstrumentAndDate.set(key, [payout])
   }
-
-  const attributed: AttributedDividend[] = []
 
   for (const [, payouts] of byInstrumentAndDate) {
     const first = payouts[0]!

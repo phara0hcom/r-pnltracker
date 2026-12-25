@@ -303,8 +303,7 @@ function Settings() {
             <dd>open.er-api.com — free, no key, updated daily.</dd>
             <dt>US dividends</dt>
             <dd>
-              Not in the trade-history or 取引残高報告書 exports. Rakuten publishes them in a
-              separate 外国株式配当金計算書.
+              In the 配当金・分配金・利金 list, not in the trade-history or 取引残高報告書 exports.
             </dd>
           </dl>
         </div>
