@@ -561,10 +561,21 @@ describe.skipIf(!containerAvailable)('month-end holdings', () => {
           'Shift_JIS',
         ),
       ])
+    const previewed = async (filename = '20260731_torizan.csv') => {
+      const { snapshotCount, cashCount } = await imports!.previewImport(USER, filename, withCash())
+      return { snapshotCount, cashCount }
+    }
+    expect(await previewed()).toEqual({ snapshotCount: 2, cashCount: 1 })
     const first = await imports!.commitImport(USER, '20260731_torizan.csv', withCash())
     expect(first).toMatchObject({ snapshotsInserted: 2, cashInserted: 1 })
+    expect(await previewed()).toEqual({ snapshotCount: 0, cashCount: 0 })
     const again = await imports!.commitImport(USER, '20260731_torizan.csv', withCash())
     expect(again).toMatchObject({ snapshotsInserted: 0, cashInserted: 0 })
+
+    // Another month's holdings beside a cash row already stored: only they count.
+    expect(await previewed('20260831_torizan.csv')).toEqual({ snapshotCount: 2, cashCount: 0 })
+    const next = await imports!.commitImport(USER, '20260831_torizan.csv', withCash())
+    expect(next).toMatchObject({ snapshotsInserted: 2, cashInserted: 0 })
   })
 })
 
