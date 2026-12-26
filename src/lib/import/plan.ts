@@ -184,6 +184,7 @@ export interface StoredDividend {
   sourceRowHash: string
   symbol: string
   payDate: string
+  accountType: AccountType
   kind: NormalizedDividend['kind']
   currency: NormalizedDividend['currency']
   /** Canonical `Decimal` notation. */
@@ -371,6 +372,20 @@ export function planImport(
     const key = payoutKey(row, row.netAmount)
     unpaired.set(key, [...(unpaired.get(key) ?? []), row])
   }
+  /**
+   * A payout the list stored before its fund was given an alias. The list's hash
+   * holds the folded name, so the alias changed it; the account keeps apart equal
+   * payouts from two exports.
+   */
+  const storedBeforeAlias = (payout: NormalizedDividend): boolean => {
+    if (!payout.stated) return false
+    const bucket = unpaired.get(payoutKey(payout, payout.netAmount.toFixed())) ?? []
+    const index = bucket.findIndex(
+      (row) => row.isStated && row.symbol === payout.symbol && row.accountType === payout.accountType,
+    )
+    if (index >= 0) bucket.splice(index, 1)
+    return index >= 0
+  }
   const traded = new Set(stored.map((row) => row.symbol))
   /** The same payout as the other kind of file stored it, taken out of the running. */
   const counterpart = (payout: NormalizedDividend): StoredDividend | null => {
@@ -393,6 +408,10 @@ export function planImport(
       continue
     }
     seenDividends.add(payout.sourceRowHash)
+    if (storedBeforeAlias(payout)) {
+      duplicateDividends++
+      continue
+    }
     const other = counterpart(payout)
     if (other && payout.stated) restatedDividends.push({ id: other.id, payout })
     else if (other) duplicateDividends++
