@@ -362,7 +362,7 @@ function Import() {
                 <th scope="col" data-numeric>New dividends</th>
                 <th scope="col" data-numeric>Restated</th>
                 <th scope="col" data-numeric>Duplicates</th>
-                <th scope="col" data-numeric>Snapshots</th>
+                <th scope="col" data-numeric>Holdings</th>
                 <th scope="col" data-numeric>Cash</th>
                 <th scope="col" data-numeric>Errors</th>
               </tr>
@@ -567,7 +567,8 @@ function Import() {
                 <th scope="col" data-numeric>Trades</th>
                 <th scope="col" data-numeric>Restated</th>
                 <th scope="col" data-numeric>Dividends</th>
-                <th scope="col" data-numeric>Snapshots</th>
+                <th scope="col" data-numeric>Holdings</th>
+                <th scope="col" data-numeric>Cash</th>
                 <th scope="col" data-numeric>Skipped</th>
               </tr>
             </thead>
@@ -579,6 +580,7 @@ function Import() {
                   <td data-numeric>{result.restated}</td>
                   <td data-numeric>{result.dividendsInserted}</td>
                   <td data-numeric>{result.snapshotsInserted}</td>
+                  <td data-numeric>{result.cashInserted}</td>
                   <td data-numeric className={styles.dim}>{result.duplicatesSkipped}</td>
                 </tr>
               ))}
