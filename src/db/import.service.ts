@@ -12,7 +12,7 @@
  */
 import * as Sentry from '@sentry/tanstackstart-react'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
-import { canonicalSymbol, createStatementResolver, fundAliases } from '../lib/domain/instruments'
+import { canonicalSymbol, createHoldingResolver, fundAliases } from '../lib/domain/instruments'
 import { emptyParseResult, type NormalizedDividend, type ParseResult } from '../lib/domain/types'
 import { decodeShiftJis } from '../lib/import/decode'
 import { parseDividendList } from '../lib/import/dividendList'
@@ -735,13 +735,7 @@ export async function commitImport(
       // Matched to a traded instrument, never given one of its own: a statement
       // prints `TENABLE HLD` for TENB, which filed every US share and fund held
       // a second time under its shortened name.
-      const history = await tradeHistory(tx, userId)
-      const traded = new Set(history.map((trade) => trade.symbol))
-      const resolve = createStatementResolver(history, toHalfWidth)
-      const symbolOf = (name: string) => {
-        const symbol = traded.has(name) ? name : resolve(name)
-        return symbol !== null && traded.has(symbol) ? symbol : null
-      }
+      const symbolOf = createHoldingResolver(await tradeHistory(tx, userId), toHalfWidth)
       const added = await tx
         .insert(positionSnapshots)
         .values(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot, symbolOf(snapshot.symbol))))

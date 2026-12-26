@@ -23,7 +23,11 @@ export function SavedFiles() {
   })
   const remove = useMutation({
     mutationFn: (id: string) => deleteSavedFile({ data: { id } }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['saved-files'] }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['saved-files'] }),
+        queryClient.invalidateQueries({ queryKey: ['statement-check'] }),
+      ]),
   })
   const failed = download.error ?? remove.error
 
@@ -32,7 +36,7 @@ export function SavedFiles() {
   return (
     <Section
       title="Saved files"
-      description="The original CSVs, kept in case they are needed again. Deleting one leaves its trades and dividends in place."
+      description="The original CSVs, kept in case they are needed again. Deleting one leaves its trades and dividends in place; a deleted statement is no longer checked."
     >
       {failed ? (
         <p className={styles.failure} role="alert">

@@ -77,6 +77,15 @@ export async function readImportFile(
   return row ?? null
 }
 
+/** The saved monthly statements, latest upload first. */
+export function readStatementFiles(userId: string): Promise<{ filename: string; content: Buffer }[]> {
+  return db
+    .select({ filename: importFiles.filename, content: importFiles.content })
+    .from(importFiles)
+    .where(and(eq(importFiles.userId, userId), eq(importFiles.fileType, 'TORIZAN')))
+    .orderBy(desc(importFiles.savedAt))
+}
+
 /** Only the file goes; the trades and dividends read from it stay. */
 export async function deleteImportFile(userId: string, id: string): Promise<void> {
   await db.delete(importFiles).where(and(eq(importFiles.userId, userId), eq(importFiles.id, id)))
