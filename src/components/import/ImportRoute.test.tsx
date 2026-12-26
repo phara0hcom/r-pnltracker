@@ -15,6 +15,7 @@ import type { CommitResult, PreviewResult } from '~/server/uploads'
 const uploads = vi.hoisted(() => ({ previewFiles: vi.fn(), commitFiles: vi.fn() }))
 vi.mock('~/server/uploads', () => uploads)
 vi.mock('~/components/import/SavedFiles', () => ({ SavedFiles: () => null }))
+vi.mock('~/components/import/StatementCheck', () => ({ StatementCheck: () => null }))
 vi.mock('~/components/import/ExportGuide', () => ({ ExportGuide: () => null }))
 
 const FILENAME = '20260731_torizan.csv'

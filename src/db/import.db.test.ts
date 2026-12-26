@@ -580,18 +580,49 @@ describe.skipIf(!containerAvailable)('month-end holdings', () => {
 })
 
 describe.skipIf(!containerAvailable)('saved statements against the trades', () => {
-  it('reports a mismatch until the missing trades are imported', async () => {
-    const statement = Uint8Array.from(
+  const holding = (quantity: string, product = '外国株式') =>
+    `"${product}","特定","ＣＯＮＡＧＲＡ　ＢＲＡＮＤＳ","${quantity}","株","","15","ＵＳドル","600,000","円",""`
+  const statement = (...rows: string[]) =>
+    Uint8Array.from(
       iconv.encode(
         [
           '"お預り残高"',
           '"商品等","口座","銘柄名（銘柄コード）","数量","単位","口／額面","評価単価","通貨","評価金額","通貨","備考"',
-          '"外国株式","特定","ＣＯＮＡＧＲＡ　ＢＲＡＮＤＳ","250","株","","15","ＵＳドル","600,000","円",""',
+          ...rows,
         ].join('\r\n'),
         'Shift_JIS',
       ),
     )
-    await imports!.commitImport(USER, '20260831_torizan.csv', statement)
+  const units = (check: StatementCheck.StatementCheck) =>
+    check.mismatches.map((row) => [row.statement.toFixed(), row.app.toFixed()])
+
+  it('are checked newest month first, by the latest copy uploaded of each', async () => {
+    await imports!.commitImport(USER, AFTER, afterSettlement())
+    await imports!.commitImport(USER, '20260831_torizan.csv', statement(holding('249')))
+    await imports!.commitImport(USER, '20260930_torizan.csv', statement(holding('1')))
+    await imports!.commitImport(USER, '20260831_torizan.csv', statement(holding('248')))
+
+    const checks = await statementCheck!.checkStatements(USER)
+    expect(checks.map((check) => [check.asOf, units(check)])).toEqual([
+      ['2026-09-30', [['1', '0']]],
+      ['2026-08-31', [['248', '250']]],
+    ])
+  })
+
+  it('name a holding that could not be read', async () => {
+    await imports!.commitImport(USER, '20260831_torizan.csv', statement(holding('250', '国内債券')))
+    const [check] = await statementCheck!.checkStatements(USER)
+    expect(check!.unread).toHaveLength(1)
+    expect(check!.unread[0]).toContain('国内債券')
+  })
+
+  it('are only the owner’s own', async () => {
+    await imports!.commitImport(USER, '20260831_torizan.csv', statement(holding('250')))
+    expect(await statementCheck!.checkStatements('someone-else')).toEqual([])
+  })
+
+  it('reports a mismatch until the missing trades are imported', async () => {
+    await imports!.commitImport(USER, '20260831_torizan.csv', statement(holding('250')))
     const [before] = await statementCheck!.checkStatements(USER)
     expect(before!.mismatches.map((row) => [row.name, row.statement.toFixed(), row.app.toFixed()])).toEqual([
       ['CONAGRA BRANDS', '250', '0'],
