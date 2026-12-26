@@ -11,15 +11,29 @@
  * suites with `describe.skipIf(!containerAvailable)`. `startPostgres` resolves
  * to the raw `pg` pool for assertions that want SQL rather than a service.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { get } from 'node:http'
 import { join } from 'node:path'
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql'
 import { Pool } from 'pg'
 
+/** Whether a container daemon answers there: a stopped Podman machine leaves its socket behind. */
+const answers = (socketPath: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const request = get({ socketPath, path: '/_ping', timeout: 2_000 }, (response) => {
+      response.resume()
+      resolve(response.statusCode === 200)
+    })
+    request.on('timeout', () => request.destroy())
+    request.on('error', () => {
+      resolve(false)
+    })
+  })
+
 /**
  * Finds a container runtime and points testcontainers at it.
  *
- * A socket check rather than a trial container: this decides whether a suite
+ * A ping rather than a trial container: this decides whether a suite
  * reports "skipped" or spends two minutes timing out, so it has to be quick and
  * certain. Covers Docker and Podman, including the machine socket Podman
  * Desktop creates — testcontainers looks for Docker's paths only, so a Podman
@@ -27,19 +41,18 @@ import { Pool } from 'pg'
  *
  * Returns whether the suites can run at all.
  */
-function findContainerRuntime(): boolean {
+async function findContainerRuntime(): Promise<boolean> {
   const home = process.env.HOME ?? ''
 
   // An explicit DOCKER_HOST is the developer's decision; never second-guess it.
-  const host =
-    process.env.DOCKER_HOST ??
-    [
-      `${home}/.local/share/containers/podman/machine/podman.sock`,
-      `${home}/.docker/run/docker.sock`,
-      '/var/run/docker.sock',
-    ]
-      .filter((path) => existsSync(path))
-      .map((path) => `unix://${path}`)[0]
+  let host = process.env.DOCKER_HOST
+  for (const path of [
+    `${home}/.local/share/containers/podman/machine/podman.sock`,
+    `${home}/.docker/run/docker.sock`,
+    '/var/run/docker.sock',
+  ]) {
+    if (host === undefined && (await answers(path))) host = `unix://${path}`
+  }
 
   if (host === undefined) return false
   process.env.DOCKER_HOST = host
@@ -69,7 +82,7 @@ function migrationFiles(): string[] {
 }
 
 /** Probed once per worker: whether `test:db` can run here at all. */
-export const containerAvailable = findContainerRuntime()
+export const containerAvailable = await findContainerRuntime()
 
 /** The owner every suite's rows belong to — everything user-facing is scoped. */
 export const TEST_USER = 'u-test-1'

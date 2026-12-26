@@ -57,6 +57,7 @@ afterAll(stopPostgres)
 
 beforeEach(async () => {
   if (!containerAvailable) return
+  await sql!.query('delete from journal_entries')
   await sql!.query('delete from trades')
   await sql!.query('delete from dividends')
   await sql!.query('delete from import_batches')
@@ -697,8 +698,8 @@ describe.skipIf(!containerAvailable)('a fund stored before its name was folded',
     )
 
   /** The buy as an import before the alias left it: under the long name. */
-  async function storeUnderLongName() {
-    await imports!.commitImport(USER, 'tradehistory(INVST)_20261205.csv', funds(BUY))
+  async function storeUnderLongName(file = funds(BUY), filename = 'tradehistory(INVST)_20261205.csv') {
+    await imports!.commitImport(USER, filename, file)
     await sql!.query('update instruments set symbol = $1 where symbol = $2', [LONG, SHORT])
     // The id is made from the symbol, so it has to be the long name's too.
     await sql!.query(
@@ -706,16 +707,26 @@ describe.skipIf(!containerAvailable)('a fund stored before its name was folded',
          select 'long-name', symbol || '-', name, asset_class, currency from instruments`,
     )
     await sql!.query(`update trades set instrument_id = 'long-name'`)
+    await sql!.query(`update dividends set instrument_id = 'long-name'`)
     await sql!.query('delete from instruments where symbol = $1', [LONG])
     await sql!.query(`update instruments set symbol = $1 where id = 'long-name'`, [LONG])
   }
 
+  const priceLongName = (price: string) =>
+    sql!.query(
+      `insert into price_overrides (user_id, instrument_id, price, currency) values ($1, 'long-name', $2, 'JPY')`,
+      [USER, price],
+    )
+  const prices = async () =>
+    (
+      await sql!.query<{ symbol: string; price: number }>(
+        `select i.symbol, p.price::float8 price from price_overrides p join instruments i on i.id = p.instrument_id`,
+      )
+    ).rows
+
   it('is one pool again once the next export arrives', async () => {
     await storeUnderLongName()
-    await sql!.query(
-      `insert into price_overrides (user_id, instrument_id, price, currency) values ($1, 'long-name', 1.6, 'JPY')`,
-      [USER],
-    )
+    await priceLongName('1.6')
     const next = funds(BUY, SOLD)
     expect((await imports!.previewImport(USER, 'tradehistory(INVST)_20261225.csv', next)).plan).toMatchObject({
       newTrades: [{ side: 'REDEEM' }],
@@ -728,16 +739,94 @@ describe.skipIf(!containerAvailable)('a fund stored before its name was folded',
     const { positions, warnings } = runEngine(stored)
     expect(positions).toEqual([])
     expect(warnings).toEqual([])
-    const prices = await sql!.query(
-      'select i.symbol from price_overrides p join instruments i on i.id = p.instrument_id',
-    )
-    expect(prices.rows).toEqual([{ symbol: SHORT }])
+    expect(await prices()).toEqual([{ symbol: SHORT, price: 1.6 }])
   })
 
   it('leaves another user’s rows alone', async () => {
     await storeUnderLongName()
+    await priceLongName('1.6')
     await sql!.query(`insert into "user" (id, name, email) values ('other', 'o', 'o@example.com') on conflict do nothing`)
     await imports!.commitImport('other', 'tradehistory(INVST)_20261225.csv', funds(SOLD))
     expect((await tradesService!.listTrades(USER)).map((row) => row.trade.symbol)).toEqual([LONG])
+    expect(await prices()).toEqual([{ symbol: LONG, price: 1.6 }])
+  })
+
+  it('takes its dividends, month-end holdings and Playbook positions along', async () => {
+    await storeUnderLongName()
+    await sql!.query(
+      `insert into dividends (id, user_id, instrument_id, pay_date, account_type, kind, gross_amount, net_amount,
+                              currency, is_taxable, source_row_hash, source_file)
+         values ('d', $1, 'long-name', '2026-11-30', 'SPECIFIC', 'DISTRIBUTION', 1.16, 0.94, 'USD', true, 'd', 'x.csv')`,
+      [USER],
+    )
+    await sql!.query(
+      `insert into position_snapshots (id, user_id, instrument_id, as_of, symbol, account_type, quantity, valuation_jpy)
+         values ('s', $1, 'long-name', '2026-11-30', $2, 'SPECIFIC', 903605, 1445496)`,
+      [USER, SHORT],
+    )
+    await sql!.query(
+      `insert into journal_entries (id, user_id, kind, instrument_id, entry_date)
+         values ('j', $1, 'PAPER', 'long-name', '2026-12-01')`,
+      [USER],
+    )
+    await imports!.commitImport(USER, 'tradehistory(INVST)_20261225.csv', funds(BUY, SOLD))
+
+    const { rows } = await sql!.query(
+      `select 'dividend' as kept, i.symbol from dividends t join instruments i on i.id = t.instrument_id
+       union all
+       select 'holding', i.symbol from position_snapshots t join instruments i on i.id = t.instrument_id
+       union all
+       select 'position', i.symbol from journal_entries t join instruments i on i.id = t.instrument_id`,
+    )
+    expect(rows).toEqual([
+      { kept: 'dividend', symbol: SHORT },
+      { kept: 'holding', symbol: SHORT },
+      { kept: 'position', symbol: SHORT },
+    ])
+  })
+
+  it('folds again on a later import, and a price typed under the new name stands', async () => {
+    await storeUnderLongName()
+    await priceLongName('1.6')
+    await imports!.commitImport(USER, 'tradehistory(INVST)_20261225.csv', funds(BUY, SOLD))
+    // The old instrument is still there, and so is the new one now.
+    await priceLongName('1.5')
+    await imports!.commitImport(USER, 'tradehistory(INVST)_20261226.csv', funds(BUY, SOLD))
+    expect(await prices()).toEqual([{ symbol: SHORT, price: 1.6 }])
+  })
+
+  it('has its unsettled fills recognised by the preview when they settle regrouped', async () => {
+    const unsettled = BUY.replace('"1,445,496"', '"-"')
+    await storeUnderLongName(funds(unsettled))
+    const half = (quantity: string) => BUY.replace('903,605', quantity)
+    const { plan } = await imports!.previewImport(
+      USER,
+      'tradehistory(INVST)_20261225.csv',
+      funds(half('900,000'), half('3,605')),
+    )
+    expect(plan.newTrades).toHaveLength(2)
+    expect(plan.supersededTrades).toMatchObject([{ symbol: SHORT, quantity: '903605' }])
+  })
+
+  it('does not have a listed payout stored twice', async () => {
+    const list = Uint8Array.from(
+      iconv.encode(
+        [
+          '配当金・分配金・利金一覧',
+          '入金日(受渡日),商品,口座,銘柄コード,銘柄,受取通貨',
+          `"2026/11/30","外貨建MMF","特定・一般","","${LONG}","USドル","-","94","1.16","-","-","158.39","37","0.94"`,
+        ].join('\r\n'),
+        'Shift_JIS',
+      ),
+    )
+    await storeUnderLongName(list, 'dividendlist_20261205.csv')
+    // The list hashes the folded name, so a row from before the alias has another.
+    await sql!.query(`update dividends set source_row_hash = 'before-the-alias'`)
+
+    const { plan } = await imports!.previewImport(USER, 'dividendlist_20261225.csv', list)
+    expect(plan).toMatchObject({ newDividends: [], duplicateDividends: 1 })
+    await imports!.commitImport(USER, 'dividendlist_20261225.csv', list)
+    const { rows } = await sql!.query('select i.symbol from dividends d join instruments i on i.id = d.instrument_id')
+    expect(rows).toEqual([{ symbol: SHORT }])
   })
 })

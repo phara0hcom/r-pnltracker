@@ -45,6 +45,7 @@ const stored = (payouts: NormalizedDividend[]): StoredDividend[] =>
     sourceRowHash: payout.sourceRowHash,
     symbol: payout.symbol,
     payDate: payout.payDate,
+    accountType: payout.accountType,
     kind: payout.kind,
     currency: payout.currency,
     netAmount: payout.netAmount.toFixed(),
@@ -125,5 +126,22 @@ describe('one payout in both the list and a statement', () => {
     const plan = planImport(list(MMF, MMF), [], stored(statement(...STATEMENT_ROWS.slice(1)).dividends))
     expect(plan.restatedDividends).toHaveLength(1)
     expect(plan.newDividends).toHaveLength(1)
+  })
+})
+
+describe('a payout the list stored under a name since given an alias', () => {
+  // The alias is in the hash the list gives now, not in the one stored then.
+  const before = () => stored(list(MMF).dividends).map((row) => ({ ...row, sourceRowHash: 'before-the-alias' }))
+
+  it('is not stored a second time', () => {
+    const plan = planImport(list(MMF), [], before())
+    expect(plan.newDividends).toEqual([])
+    expect(plan.duplicateDividends).toBe(1)
+  })
+
+  it('stands for one payout only, and only in its own account', () => {
+    expect(planImport(list(MMF, MMF), [], before()).newDividends).toHaveLength(1)
+    const elsewhere = before().map((row) => ({ ...row, accountType: 'NISA_GROWTH' as const }))
+    expect(planImport(list(MMF), [], elsewhere).newDividends).toHaveLength(1)
   })
 })

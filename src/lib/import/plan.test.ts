@@ -128,6 +128,7 @@ const asStoredDividends = (payouts: NormalizedDividend[]): StoredDividend[] =>
     sourceRowHash: payout.sourceRowHash,
     symbol: payout.symbol,
     payDate: payout.payDate,
+    accountType: payout.accountType,
     kind: payout.kind,
     currency: payout.currency,
     netAmount: payout.netAmount.toFixed(),
