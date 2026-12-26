@@ -19,6 +19,7 @@ import { runEngine } from '../lib/pnl/engine'
 import type * as DividendRates from './dividendRates.service'
 import type * as ImportService from './import.service'
 import type * as ImportFiles from './importFiles.service'
+import type * as StatementCheck from './statementCheck.service'
 import type * as TradesService from './trades.service'
 import {
   containerAvailable,
@@ -34,6 +35,7 @@ let sql: Pool | undefined
 let dividendRates: typeof DividendRates | undefined
 let imports: typeof ImportService | undefined
 let files: typeof ImportFiles | undefined
+let statementCheck: typeof StatementCheck | undefined
 let tradesService: typeof TradesService | undefined
 
 const USER = TEST_USER
@@ -47,6 +49,7 @@ beforeAll(async () => {
   dividendRates = await import('./dividendRates.service')
   imports = await import('./import.service')
   files = await import('./importFiles.service')
+  statementCheck = await import('./statementCheck.service')
   tradesService = await import('./trades.service')
 })
 
@@ -561,6 +564,32 @@ describe.skipIf(!containerAvailable)('month-end holdings', () => {
     expect(first).toMatchObject({ snapshotsInserted: 2, cashInserted: 1 })
     const again = await imports!.commitImport(USER, '20260731_torizan.csv', withCash())
     expect(again).toMatchObject({ snapshotsInserted: 0, cashInserted: 0 })
+  })
+})
+
+describe.skipIf(!containerAvailable)('saved statements against the trades', () => {
+  it('reports a mismatch until the missing trades are imported', async () => {
+    const statement = Uint8Array.from(
+      iconv.encode(
+        [
+          '"お預り残高"',
+          '"商品等","口座","銘柄名（銘柄コード）","数量","単位","口／額面","評価単価","通貨","評価金額","通貨","備考"',
+          '"外国株式","特定","ＣＯＮＡＧＲＡ　ＢＲＡＮＤＳ","250","株","","15","ＵＳドル","600,000","円",""',
+        ].join('\r\n'),
+        'Shift_JIS',
+      ),
+    )
+    await imports!.commitImport(USER, '20260831_torizan.csv', statement)
+    const [before] = await statementCheck!.checkStatements(USER)
+    expect(before!.mismatches.map((row) => [row.name, row.statement.toFixed(), row.app.toFixed()])).toEqual([
+      ['CONAGRA BRANDS', '250', '0'],
+    ])
+
+    // The sell settles on 8 September, so August still holds all 250.
+    await imports!.commitImport(USER, AFTER, afterSettlement())
+    expect(await statementCheck!.checkStatements(USER)).toEqual([
+      { asOf: '2026-08-31', mismatches: [], unread: [] },
+    ])
   })
 })
 

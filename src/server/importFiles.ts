@@ -5,6 +5,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { authed } from './middleware'
 import { deleteImportFile, listImportFiles, readImportFile } from '~/db/importFiles.service'
+import { checkStatements } from '~/db/statementCheck.service'
 import { todayFor } from '~/lib/exit/calendar'
 
 export interface SavedFileRow {
@@ -16,6 +17,12 @@ export interface SavedFileRow {
   savedOn: string
 }
 
+export interface StatementCheckRow {
+  asOf: string
+  mismatches: { name: string; accountType: string; statement: string; app: string }[]
+  unread: string[]
+}
+
 const byId = (data: unknown) => z.object({ id: z.string().min(1).max(200) }).parse(data)
 
 export const listSavedFiles = createServerFn({ method: 'GET' })
@@ -23,6 +30,20 @@ export const listSavedFiles = createServerFn({ method: 'GET' })
   .handler(async ({ context }): Promise<SavedFileRow[]> => {
     const files = await listImportFiles(context.userId)
     return files.map(({ savedAt, ...file }) => ({ ...file, savedOn: todayFor('JP', savedAt) }))
+  })
+
+export const checkSavedStatements = createServerFn({ method: 'GET' })
+  .middleware([authed])
+  .handler(async ({ context }): Promise<StatementCheckRow[]> => {
+    const checks = await checkStatements(context.userId)
+    return checks.map((check) => ({
+      ...check,
+      mismatches: check.mismatches.map((row) => ({
+        ...row,
+        statement: row.statement.toFixed(),
+        app: row.app.toFixed(),
+      })),
+    }))
   })
 
 /**

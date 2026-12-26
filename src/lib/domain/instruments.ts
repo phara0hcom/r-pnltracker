@@ -89,28 +89,46 @@ export function createStatementResolver(
   trades: { symbol: string; name: string }[],
   normalize: (s: string) => string,
 ): (statementName: string) => string | null {
+  // Punctuation too: a statement prints `ＣＯＣＡ　ＣＯＬＡ　ＣＯ．` and `＆`, which
+  // `normalize` leaves alone because stored symbols and hashes depend on it.
+  const comparable = (name: string) => normalize(name).normalize('NFKC').toLowerCase()
   const byName = new Map<string, string>()
   for (const t of trades) {
     if (!t.name) continue
-    byName.set(normalize(t.name).toLowerCase(), t.symbol)
+    byName.set(comparable(t.name), t.symbol)
   }
 
   return (statementName: string): string | null => {
-    const normalized = normalize(statementName)
     // Funds first — their statement names are abbreviations, not prefixes.
-    const fund = resolveStatementFund(normalized)
+    const fund = resolveStatementFund(normalize(statementName))
     if (fund) return fund
 
-    const exact = byName.get(normalized.toLowerCase())
+    const key = comparable(statementName)
+    const exact = byName.get(key)
     if (exact) return exact
 
     // Statements truncate long names to a fixed width, so fall back to a
     // unique prefix match before giving up.
-    const key = normalized.toLowerCase()
     const candidates = [...byName.entries()].filter(
       ([n]) => n.startsWith(key) || key.startsWith(n),
     )
     if (candidates.length === 1) return candidates[0]![1]
     return null
+  }
+}
+
+/**
+ * A month-end holding's traded instrument, or null when nothing traded matches.
+ * Its symbol is already the code for a Japanese share.
+ */
+export function createHoldingResolver(
+  trades: { symbol: string; name: string }[],
+  normalize: (s: string) => string,
+): (printed: string) => string | null {
+  const traded = new Set(trades.map((trade) => trade.symbol))
+  const resolve = createStatementResolver(trades, normalize)
+  return (printed) => {
+    const symbol = traded.has(printed) ? printed : resolve(printed)
+    return symbol !== null && traded.has(symbol) ? symbol : null
   }
 }

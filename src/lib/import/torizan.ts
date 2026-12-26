@@ -47,7 +47,8 @@ function holdingAssetClass(shohin: string): AssetClass | null {
   const label = jtrim(shohin)
   if (label.includes('国内株式')) return 'JP_EQUITY'
   if (label.includes('外国株式')) return 'US_EQUITY'
-  if (label.includes('国内投信') || label.includes('外国投信')) return 'FUND'
+  // 外国累積投資 is the dollar MMF. Its 数量 is in the same 口 as its trades.
+  if (label.includes('国内投信') || label.includes('外国投信') || label.includes('外国累積投資')) return 'FUND'
   return null // 金銭等 (cash), 債券, etc.
 }
 
@@ -116,7 +117,7 @@ export function parseTorizan(text: string, sourceFile: string): ParseResult {
     }
 
     if (section === 'HOLDINGS') {
-      parseHoldingRow(cols, asOf, sourceFile, result)
+      parseHoldingRow(cols, asOf, sourceFile, result, i + 1)
     } else {
       const marker = currencyFromMarker(cols[2] ?? '')
       if (marker && isBlank(cols[0])) {
@@ -158,21 +159,38 @@ function parseHoldingRow(
   asOf: string | null,
   sourceFile: string,
   result: ParseResult,
+  lineNo: number,
 ): void {
   if (!asOf) return
-  const assetClass = holdingAssetClass(cols[0] ?? '')
-  if (!assetClass) return // cash rows and other products
+  // A holding left out would read as sold when the statement is checked against
+  // the trades, so it is reported. The dollar MMF was dropped here unnoticed.
+  const refuse = (message: string) => {
+    result.errors.push({ file: sourceFile, line: lineNo, message })
+  }
+  const product = jtrim(cols[0])
+  if (product === '' || product.includes('金銭等')) return
+  const assetClass = holdingAssetClass(product)
+  if (!assetClass) {
+    refuse(`holding of an unsupported kind (${product})`)
+    return
+  }
 
   // This table alone writes 旧NISA as a bare `NISA`; the two new frames are
   // Ｎ成長 and Ｎ積立. Unread, those holdings were left out without a word.
   const label = toHalfWidth(cols[1] ?? '')
   const accountType = label === 'NISA' ? 'NISA_OLD' : parseAccountType(label)
-  if (!accountType) return
+  if (!accountType) {
+    refuse(`holding in an unknown account (${label})`)
+    return
+  }
 
   const { name, code } = extractCode(cols[2] ?? '')
   const quantity = parseNum(cols[3])
   const valuation = parseNum(cols[8])
-  if (!quantity || !valuation) return
+  if (!quantity || !valuation) {
+    refuse('holding with no quantity or value')
+    return
+  }
 
   // Equities carry a (code); funds have none, so the name is the identity —
   // matching how the fund trade history identifies them.
@@ -187,7 +205,6 @@ function parseHoldingRow(
     quantity,
     valuationJpy: valuation,
   })
-  void sourceFile
 }
 
 /**

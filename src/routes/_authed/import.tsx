@@ -5,6 +5,7 @@ import styles from './import.module.scss'
 import { qty } from '~/components/format'
 import { ExportGuide } from '~/components/import/ExportGuide'
 import { SavedFiles } from '~/components/import/SavedFiles'
+import { StatementCheck } from '~/components/import/StatementCheck'
 import { PageHeader, Section, Table } from '~/components/screen'
 import { DayOrderList } from '~/components/trades/DayOrderList'
 import { ExecutionTimeInput } from '~/components/trades/ExecutionTimeInput'
@@ -589,6 +590,7 @@ function Import() {
         </Section>
       ) : null}
 
+      <StatementCheck />
       <SavedFiles />
     </>
   )

@@ -89,6 +89,7 @@ already-formatted strings (`Decimal` → string) and the components only render 
 | `src/lib/pnl/markets.ts` | the JPY-account / USD-account split the dashboard and calendar total through |
 | `src/db/import.service.ts` | two-phase `previewImport` / `commitImport` |
 | `src/db/importFiles.service.ts` | the imported CSVs themselves, saved in the import's transaction, one per distinct content |
+| `src/lib/pnl/statementCheck.ts` / `src/db/statementCheck.service.ts` | saved statements' month-end holdings against the trades, on the Import page |
 | `src/server/screens.ts` | one server fn per screen; calls `runEngine` via `engineFor()` |
 | `src/server/engine.ts` | `engineFor` — trades + engine, kept out of client-reachable modules |
 | `src/lib/exit/rules.ts` | swing-trade exit framework — stops, targets, trail, recommendation |
@@ -284,6 +285,11 @@ lists are `supersededTrades`, soft-deleted. Until this, 34 JP rows sat at ¥0 co
 Import page; an old export with nothing new in it can be uploaded just to be kept. Downloading one
 is a POST, because the service worker saves GETs. A statement's holdings never create an instrument:
 they point at the traded one their shortened name resolves to, or at none.
+
+**The Import page checks every saved statement against the trades**, by 受渡日 and both ways: a holding sold in
+full is not printed, so only the reverse look finds one the app still counts. It re-reads the files, not
+`position_snapshots`, which lacks whatever an older parser skipped. A holding row that cannot be read is an
+error, never dropped, because it would read as sold.
 
 Deletes are soft (`deletedAt`), because a hard delete would let the next import resurrect the
 row via a hash that no longer exists. Manual trades are salted `MANUAL` so an import can never
