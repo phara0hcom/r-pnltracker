@@ -726,6 +726,11 @@ export async function commitImport(
       }
     }
 
+    // Counted from what the insert returns, as the preview counts them: a
+    // statement imported a second time adds none.
+    let snapshotsInserted = 0
+    let cashInserted = 0
+
     if (parsed.snapshots.length) {
       // Matched to a traded instrument, never given one of its own: a statement
       // prints `TENABLE HLD` for TENB, which filed every US share and fund held
@@ -737,17 +742,21 @@ export async function commitImport(
         const symbol = traded.has(name) ? name : resolve(name)
         return symbol !== null && traded.has(symbol) ? symbol : null
       }
-      await tx
+      const added = await tx
         .insert(positionSnapshots)
         .values(parsed.snapshots.map((snapshot) => toSnapshotRow(userId, snapshot, symbolOf(snapshot.symbol))))
         .onConflictDoNothing()
+        .returning({ id: positionSnapshots.id })
+      snapshotsInserted = added.length
     }
 
     if (parsed.cashMovements.length) {
-      await tx
+      const added = await tx
         .insert(cashMovements)
         .values(parsed.cashMovements.map((movement) => toCashRow(userId, movement)))
         .onConflictDoNothing()
+        .returning({ id: cashMovements.id })
+      cashInserted = added.length
     }
 
     return {
@@ -757,8 +766,8 @@ export async function commitImport(
         plan.restatedTrades.length + plan.settledTrades.length + plan.supersededTrades.length,
       dividendsInserted: plan.newDividends.length,
       dividendsRestated: plan.restatedDividends.length,
-      snapshotsInserted: parsed.snapshots.length,
-      cashInserted: parsed.cashMovements.length,
+      snapshotsInserted,
+      cashInserted,
       duplicatesSkipped: plan.duplicateTrades + plan.duplicateDividends,
       errors: plan.errors.length,
     }

@@ -60,6 +60,7 @@ beforeEach(async () => {
   await sql!.query('delete from import_batches')
   await sql!.query('delete from import_files')
   await sql!.query('delete from position_snapshots')
+  await sql!.query('delete from cash_movements')
   await sql!.query('delete from instruments')
 })
 
@@ -540,6 +541,38 @@ describe.skipIf(!containerAvailable)('month-end holdings', () => {
     ])
     const instruments = await sql!.query('select symbol from instruments')
     expect(instruments.rows).toEqual([{ symbol: 'CAG' }])
+  })
+
+  it('are counted as added once, with the cash, and not on a second import', async () => {
+    const withCash = () =>
+      Uint8Array.from([
+        ...statement(),
+        ...iconv.encode(
+          [
+            '',
+            '-----',
+            '"取引明細（金銭及び有価証券の推移）"',
+            '"受渡年月日","約定年月日","通貨名","取引","商品","摘要・銘柄名","数量","単位","単価","通貨","お預り金の減少","お預り金の増加"',
+            '"2026/07/10","","【円】","入金","","","","","","","","100,000"',
+          ].join('\r\n'),
+          'Shift_JIS',
+        ),
+      ])
+    const previewed = async (filename = '20260731_torizan.csv') => {
+      const { snapshotCount, cashCount } = await imports!.previewImport(USER, filename, withCash())
+      return { snapshotCount, cashCount }
+    }
+    expect(await previewed()).toEqual({ snapshotCount: 2, cashCount: 1 })
+    const first = await imports!.commitImport(USER, '20260731_torizan.csv', withCash())
+    expect(first).toMatchObject({ snapshotsInserted: 2, cashInserted: 1 })
+    expect(await previewed()).toEqual({ snapshotCount: 0, cashCount: 0 })
+    const again = await imports!.commitImport(USER, '20260731_torizan.csv', withCash())
+    expect(again).toMatchObject({ snapshotsInserted: 0, cashInserted: 0 })
+
+    // Another month's holdings beside a cash row already stored: only they count.
+    expect(await previewed('20260831_torizan.csv')).toEqual({ snapshotCount: 2, cashCount: 0 })
+    const next = await imports!.commitImport(USER, '20260831_torizan.csv', withCash())
+    expect(next).toMatchObject({ snapshotsInserted: 2, cashInserted: 0 })
   })
 })
 

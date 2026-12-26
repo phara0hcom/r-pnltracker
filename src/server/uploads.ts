@@ -263,6 +263,7 @@ export interface CommitSummary {
   restated: number
   dividendsInserted: number
   snapshotsInserted: number
+  cashInserted: number
   duplicatesSkipped: number
   errors: number
 }
@@ -320,6 +321,7 @@ export const commitFiles = createServerFn({ method: 'POST' })
         restated: result.tradesRestated + result.dividendsRestated,
         dividendsInserted: result.dividendsInserted,
         snapshotsInserted: result.snapshotsInserted,
+        cashInserted: result.cashInserted,
         duplicatesSkipped: result.duplicatesSkipped,
         errors: result.errors,
       })
